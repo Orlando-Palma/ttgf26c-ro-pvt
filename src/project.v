@@ -230,7 +230,7 @@ endmodule
 
 // ====================================================================== ring oscillators
 // Every ring starts with a NAND2 whose second input closes the loop: en = 0 stops it.
-// osc idles at 0 while the ring is stopped.
+// osc is taken through an inverter and idles at 0 while the ring is stopped.
 
 // Standard cells under LibreLane (lint and synthesis) and under any Yosys read (YOSYS is predefined
 // by Yosys, e.g. the Tiny Tapeout port check); ideal models otherwise (Icarus RTL simulation).
@@ -255,7 +255,9 @@ module opl_ro_inv #(parameter N_STAGES = 34, parameter HALF_PS = 5000) (   // N_
       (* keep *) gf180mcu_fd_sc_mcu7t5v0__inv_1 u_st (.I(n[i]), .ZN(n[i+1]));
     end
   endgenerate
-  assign osc = n[1];
+  // buffered tap: the ring node only sees one inverter input, and the net that leaves the ring
+  // (osc) can be repaired by the resizer without touching the ring cells
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__inv_1 u_tap (.I(n[2]), .ZN(osc));
   wire _unused_p = &{HALF_PS[0], 1'b0};
 endmodule
 
@@ -271,7 +273,9 @@ module opl_ro_nand #(parameter N_STAGES = 26, parameter HALF_PS = 5500) (  // N_
       (* keep *) gf180mcu_fd_sc_mcu7t5v0__nand2_1 u_st (.A1(n[i]), .A2(n[i]), .ZN(n[i+1]));
     end
   endgenerate
-  assign osc = n[1];
+  // buffered tap: the ring node only sees one inverter input, and the net that leaves the ring
+  // (osc) can be repaired by the resizer without touching the ring cells
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__inv_1 u_tap (.I(n[2]), .ZN(osc));
   wire _unused_p = &{HALF_PS[0], 1'b0};
 endmodule
 
@@ -287,7 +291,9 @@ module opl_ro_nor #(parameter N_STAGES = 14, parameter HALF_PS = 6000) (   // N_
       (* keep *) gf180mcu_fd_sc_mcu7t5v0__nor3_1 u_st (.A1(n[i]), .A2(n[i]), .A3(n[i]), .ZN(n[i+1]));
     end
   endgenerate
-  assign osc = n[1];
+  // buffered tap: the ring node only sees one inverter input, and the net that leaves the ring
+  // (osc) can be repaired by the resizer without touching the ring cells
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__inv_1 u_tap (.I(n[2]), .ZN(osc));
   wire _unused_p = &{HALF_PS[0], 1'b0};
 endmodule
 
@@ -304,6 +310,7 @@ module opl_ro_dly #(parameter N_STAGES = 6, parameter HALF_PS = 6500) (    // no
     end
   endgenerate
   // the delay cells do not invert: every node idles at 1, so the tap is inverted
+  // (buffered tap, as in the other rings)
   (* keep *) gf180mcu_fd_sc_mcu7t5v0__inv_1 u_tap (.I(n[1]), .ZN(osc));
   wire _unused_p = &{HALF_PS[0], 1'b0};
 endmodule
