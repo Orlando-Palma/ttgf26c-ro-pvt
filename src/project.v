@@ -16,8 +16,8 @@
  *   src 5: external clock on ui_in[7]          (test and calibration of the counter)
  *   src 6, 7: nothing (the count must stay 0)
  *
- * Under LibreLane (which defines __librelane__ for lint and synthesis) the rings are explicit
- * standard-cell instances. In plain RTL simulation they are replaced by ideal behavioural
+ * Under LibreLane (which defines __librelane__ for lint and synthesis) and Yosys the rings are
+ * explicit standard-cell instances. In plain RTL simulation they are replaced by ideal behavioural
  * oscillators, so the cocotb test can exercise the multiplexer and the counter.
  */
 
@@ -232,7 +232,16 @@ endmodule
 // Every ring starts with a NAND2 whose second input closes the loop: en = 0 stops it.
 // osc idles at 0 while the ring is stopped.
 
+// Standard cells under LibreLane (lint and synthesis) and under any Yosys read (YOSYS is predefined
+// by Yosys, e.g. the Tiny Tapeout port check); ideal models otherwise (Icarus RTL simulation).
 `ifdef __librelane__
+  `define OPL_USE_CELLS
+`endif
+`ifdef YOSYS
+  `define OPL_USE_CELLS
+`endif
+
+`ifdef OPL_USE_CELLS
 
 module opl_ro_inv #(parameter N_STAGES = 34, parameter HALF_PS = 5000) (   // N_STAGES even
     input  wire en,
