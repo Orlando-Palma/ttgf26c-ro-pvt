@@ -52,11 +52,8 @@ module tt_um_orlando_palma_ro_pvt (
   wire [1:0] win_in    = ui_in[5:4];              // window = 2^(8+2*win) cycles / stress opcode
   wire       stress_in = ui_in[6];                // rising edge executes a stress command
   wire       ext_in    = ui_in[7];                // external clock (A = 51)
-
-  // display controls, registered so that no input-to-output path crosses the readout logic
-  reg  [2:0] disp_q;                              // {raw_mode, nib_sel}
-  wire [1:0] nib_sel   = disp_q[1:0];             // nibble on the display / byte in raw mode
-  wire       raw_mode  = disp_q[2];               // 1: uo_out shows a raw count byte
+  wire [1:0] nib_sel   = uio_in[1:0];             // nibble on the display / byte in raw mode
+  wire       raw_mode  = uio_in[2];               // 1: uo_out shows a raw count byte
 
   // ------------------------------------------------------------------ control (clk domain)
   localparam [1:0] S_IDLE = 2'd0, S_CLR = 2'd1, S_RUN = 2'd2, S_STOP = 2'd3;
@@ -97,11 +94,9 @@ module tt_um_orlando_palma_ro_pvt (
       wcnt       <= 14'd0;
       stress_sync <= 3'b000;
       cmd_pend   <= 1'b0;
-      disp_q     <= 3'b000;
     end else begin
       start_sync  <= {start_sync[1:0], start_in};
       stress_sync <= {stress_sync[1:0], stress_in};
-      disp_q      <= uio_in[2:0];
       cmd_pend    <= 1'b0;
       case (state)
         S_IDLE: begin
@@ -255,8 +250,23 @@ module tt_um_orlando_palma_ro_pvt (
     endcase
   end
 
-  assign uo_out  = raw_mode ? (nib_sel[0] ? cnt[15:8] : cnt[7:0]) : {done, seg};
-  assign uio_out = {addr_stress, any_stress, ovf, busy, done, 3'b000};
+  // Registered outputs: no combinational path from an input or a register reaches a pad, so the
+  // readout logic is timed register to register (the display follows the controls one cycle later).
+  reg [7:0] uo_q;
+  reg       addr_stress_q;
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      uo_q          <= 8'h00;
+      addr_stress_q <= 1'b0;
+    end else begin
+      uo_q          <= raw_mode ? (nib_sel[0] ? cnt[15:8] : cnt[7:0]) : {done, seg};
+      addr_stress_q <= addr_stress;
+    end
+  end
+
+  assign uo_out  = uo_q;
+  assign uio_out = {addr_stress_q, any_stress, ovf, busy, done, 3'b000};
   assign uio_oe  = 8'b1111_1000;        // uio[2:0] inputs, uio[7:3] outputs
 
   // List all unused inputs to prevent warnings
