@@ -39,6 +39,8 @@
   "//": "Never let synthesis or the resizer pick the slow dly* delay cells as buffers (3.6 ns each",
   "//": "at ss_125C). The dlyb_1 cells of ring u_ro_d are explicit instances and are kept.",
   "EXTRA_EXCLUDED_CELLS": ["gf180mcu_fd_sc_mcu7t5v0__dly*"],
+  "//": "Repair slew, capacitance and timing against the slow and fast corners too, not only typical.",
+  "PNR_CORNERS": ["nom_tt_025C_3v30", "nom_ss_125C_3v00", "nom_ff_n40C_3v60"],
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
   "//": "!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!",
