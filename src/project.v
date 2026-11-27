@@ -2,24 +2,27 @@
  * Copyright (c) 2026 Orlando Arturo Palma Leon
  * SPDX-License-Identifier: Apache-2.0
  *
- * Standard-cell ring-oscillator PVT and aging monitor (GF180MCU, Tiny Tapeout 1x1).
+ * Standard-cell ring-oscillator aging and PVT monitor (GF180MCU, Tiny Tapeout 1x1).
  *
- * Seven ring oscillators built only from gf180mcu_fd_sc_mcu7t5v0 standard cells share one
- * 16-bit ripple counter. A measurement enables one ring for a window of 2^(8+2k) clock cycles
- * and counts its rising edges; the result is shown on the 7-segment display or as raw bytes.
+ * 16 independent aging pairs (32 identical inverter rings) plus three rings of other cell types,
+ * all built only from gf180mcu_fd_sc_mcu7t5v0 standard cells, share one 16-bit ripple counter.
+ * A measurement enables one ring for 2^(8+2*WIN) clock cycles and counts its rising edges.
  *
- *   src 0: ring A1  - NAND2 + 34 inv_1           aging pair 1, reference (on only while measured)
- *   src 1: ring A1' - NAND2 + 34 inv_1           aging pair 1, stressed copy (runs while stressed)
- *   src 2: ring N   - NAND2 + 26 nand2_1 (tied)  stacked nMOS
- *   src 3: ring R   - NAND2 + 14 nor3_1  (tied)  three stacked pMOS
- *   src 4: ring D   - NAND2 + 6 dlyb_1           delay cells (chains with stacked devices)
- *   src 5: external clock on ui_in[7]           test and calibration of the counter
- *   src 6: ring A2  - NAND2 + 34 inv_1           aging pair 2, reference
- *   src 7: ring A2' - NAND2 + 34 inv_1           aging pair 2, stressed copy
+ * Address A[5:0] = {uio_in[2:0], ui_in[3:1]}, sampled on START (measurement) or STRESS (command):
+ *   A = 0..31 : aging pair P = A[4:1]; A[0] = 0 reference ring, A[0] = 1 stressable ring
+ *   A = 32    : ring N  - NAND2 + 26 nand2_1 (inputs tied, stacked nMOS)
+ *   A = 33    : ring R  - NAND2 + 14 nor3_1  (inputs tied, three stacked pMOS)
+ *   A = 34    : ring D  - NAND2 + 6 dlyb_1   (delay cells)
+ *   A = 35    : external clock on ui_in[7]
+ *   A = 36..63: nothing (the count must stay 0)
+ * Every ring is NAND2-enabled: NAND2 + 34 inv_1 for the aging rings.
  *
- * Stress: the two aging pairs are independent. On the rising edge of STRESS (ui_in[6]) the WIN
- * pins are latched as a stress mask (bit 0: pair 1, bit 1: pair 2); the selected stressed copies
- * oscillate continuously while STRESS stays high. WIN can then be changed freely for measurements.
+ * Stress commands, on the rising edge of STRESS (ui_in[6]), with WIN (ui_in[5:4]) as opcode:
+ *   01: start stressing pair P (its stressable ring runs continuously)
+ *   10: stop stressing pair P
+ *   11: stop stressing every pair
+ *   00: no operation
+ * Each pair has its own stress bit, so stressing one pair never touches the others.
  *
  * Under LibreLane (which defines __librelane__ for lint and synthesis) and Yosys the rings are
  * explicit standard-cell instances. In plain RTL simulation they are replaced by ideal behavioural
@@ -40,20 +43,22 @@ module tt_um_orlando_palma_ro_pvt (
 );
 
   // ------------------------------------------------------------------ inputs
-  wire       start_in  = ui_in[0];      // rising edge starts a measurement
-  wire [2:0] src_in    = ui_in[3:1];    // oscillator to measure
-  wire [1:0] win_in    = ui_in[5:4];    // window = 2^(8+2*win) clock cycles
-  wire       stress_in = ui_in[6];      // 1: the stressed copies picked by the mask run continuously
-  wire       ext_in    = ui_in[7];      // external clock (src 5)
-  wire [1:0] nib_sel   = uio_in[1:0];   // nibble on the display / byte in raw mode
-  wire       raw_mode  = uio_in[2];     // 1: uo_out shows a raw count byte
+  localparam integer NPAIRS = 16;
+
+  wire       start_in  = ui_in[0];                // rising edge starts a measurement
+  wire [5:0] addr_in   = {uio_in[2:0], ui_in[3:1]};
+  wire [1:0] win_in    = ui_in[5:4];              // window = 2^(8+2*win) cycles / stress opcode
+  wire       stress_in = ui_in[6];                // rising edge executes a stress command
+  wire       ext_in    = ui_in[7];                // external clock (A = 35)
+  wire [1:0] nib_sel   = uio_in[1:0];             // nibble on the display / byte in raw mode
+  wire       raw_mode  = uio_in[2];               // 1: uo_out shows a raw count byte
 
   // ------------------------------------------------------------------ control (clk domain)
   localparam [1:0] S_IDLE = 2'd0, S_CLR = 2'd1, S_RUN = 2'd2, S_STOP = 2'd3;
 
   reg  [1:0]  state;
   reg  [2:0]  start_sync;               // [1:0] synchronizer, [2] previous value
-  reg  [2:0]  sel;                      // source latched at start
+  reg  [5:0]  sel;                      // address latched at start
   reg  [1:0]  win;                      // window latched at start
   reg         run;                      // measurement window (enables the selected ring)
   reg         clr_n;                    // asynchronous clear of the ripple counter
@@ -62,24 +67,6 @@ module tt_um_orlando_palma_ro_pvt (
   reg  [13:0] wlast;
 
   wire start_rise = start_sync[1] & ~start_sync[2];
-
-  // stress control: mask latched from WIN on the rising edge of STRESS
-  reg  [2:0]  stress_sync;              // [1:0] synchronizer, [2] previous value
-  reg  [1:0]  stress_mask;              // bit 0: pair 1, bit 1: pair 2
-  wire        stress_on   = stress_sync[1];
-  wire        stress_rise = stress_sync[1] & ~stress_sync[2];
-  wire        stress_1    = stress_on & stress_mask[0];
-  wire        stress_2    = stress_on & stress_mask[1];
-
-  always @(posedge clk) begin
-    if (!rst_n) begin
-      stress_sync <= 3'b000;
-      stress_mask <= 2'b00;
-    end else begin
-      stress_sync <= {stress_sync[1:0], stress_in};
-      if (stress_rise) stress_mask <= win_in;
-    end
-  end
 
   always @(*) begin
     case (win)
@@ -94,7 +81,7 @@ module tt_um_orlando_palma_ro_pvt (
     if (!rst_n) begin
       state      <= S_IDLE;
       start_sync <= 3'b000;
-      sel        <= 3'd0;
+      sel        <= 6'd0;
       win        <= 2'd0;
       run        <= 1'b0;
       clr_n      <= 1'b0;
@@ -105,7 +92,7 @@ module tt_um_orlando_palma_ro_pvt (
       case (state)
         S_IDLE: begin
           if (start_rise) begin
-            sel   <= src_in;
+            sel   <= addr_in;
             win   <= win_in;
             done  <= 1'b0;
             clr_n <= 1'b0;              // clear the counter
@@ -144,31 +131,64 @@ module tt_um_orlando_palma_ro_pvt (
 
   wire busy = (state != S_IDLE);
 
+  // ------------------------------------------------------------------ stress commands
+  reg  [2:0]        stress_sync;        // [1:0] synchronizer, [2] previous value
+  reg  [NPAIRS-1:0] stress;             // one bit per aging pair
+  wire              stress_rise = stress_sync[1] & ~stress_sync[2];
+  wire [3:0]        pair_in     = addr_in[4:1];
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      stress_sync <= 3'b000;
+      stress      <= {NPAIRS{1'b0}};
+    end else begin
+      stress_sync <= {stress_sync[1:0], stress_in};
+      if (stress_rise) begin
+        case (win_in)
+          2'b01:   stress[pair_in] <= 1'b1;
+          2'b10:   stress[pair_in] <= 1'b0;
+          2'b11:   stress          <= {NPAIRS{1'b0}};
+          default: ;
+        endcase
+      end
+    end
+  end
+
+  wire any_stress  = |stress;
+  wire addr_stress = stress[pair_in];   // state of the pair addressed by the pins right now
+
   // ------------------------------------------------------------------ oscillators
-  wire sel_a = (sel == 3'd0);
-  wire sel_s = (sel == 3'd1);
-  wire sel_n = (sel == 3'd2);
-  wire sel_r = (sel == 3'd3);
-  wire sel_d = (sel == 3'd4);
-  wire sel_e  = (sel == 3'd5);
-  wire sel_a2 = (sel == 3'd6);
-  wire sel_s2 = (sel == 3'd7);
+  wire aging = ~sel[5];
+  wire sel_n = (sel == 6'd32);
+  wire sel_r = (sel == 6'd33);
+  wire sel_d = (sel == 6'd34);
+  wire sel_e = (sel == 6'd35);
 
-  wire osc_a, osc_s, osc_n, osc_r, osc_d, osc_a2, osc_s2;
+  wire [NPAIRS-1:0] pair_out;
 
-  // (HALF_PS only sets the ideal oscillator used in RTL simulation)
-  opl_ro_inv  #(.N_STAGES(34), .HALF_PS(5000)) u_ro_a  (.en(run & sel_a),               .osc(osc_a));
-  opl_ro_inv  #(.N_STAGES(34), .HALF_PS(5263)) u_ro_s  (.en((run & sel_s) | stress_1),  .osc(osc_s));
-  opl_ro_nand #(.N_STAGES(26), .HALF_PS(5500)) u_ro_n  (.en(run & sel_n),               .osc(osc_n));
-  opl_ro_nor  #(.N_STAGES(14), .HALF_PS(6000)) u_ro_r  (.en(run & sel_r),               .osc(osc_r));
-  opl_ro_dly  #(.N_STAGES(6),  .HALF_PS(6500)) u_ro_d  (.en(run & sel_d),               .osc(osc_d));
-  opl_ro_inv  #(.N_STAGES(34), .HALF_PS(5800)) u_ro_a2 (.en(run & sel_a2),              .osc(osc_a2));
-  opl_ro_inv  #(.N_STAGES(34), .HALF_PS(4800)) u_ro_s2 (.en((run & sel_s2) | stress_2), .osc(osc_s2));
+  genvar gp;
+  generate
+    for (gp = 0; gp < NPAIRS; gp = gp + 1) begin : g_pair
+      wire sel_ref = aging & (sel[4:1] == gp) & ~sel[0];
+      wire sel_str = aging & (sel[4:1] == gp) &  sel[0];
+      wire osc_ref, osc_str;
+      // (HALF_PS only sets the ideal oscillator used in RTL simulation)
+      opl_ro_inv #(.N_STAGES(34), .HALF_PS(4000 + 240 * gp)) u_ro_ref (
+          .en(run & sel_ref), .osc(osc_ref));
+      opl_ro_inv #(.N_STAGES(34), .HALF_PS(4120 + 240 * gp)) u_ro_str (
+          .en((run & sel_str) | stress[gp]), .osc(osc_str));
+      assign pair_out[gp] = (osc_ref & sel_ref) | (osc_str & sel_str);
+    end
+  endgenerate
+
+  wire osc_n, osc_r, osc_d;
+  opl_ro_nand #(.N_STAGES(26), .HALF_PS(3700)) u_ro_n (.en(run & sel_n), .osc(osc_n));
+  opl_ro_nor  #(.N_STAGES(14), .HALF_PS(3800)) u_ro_r (.en(run & sel_r), .osc(osc_r));
+  opl_ro_dly  #(.N_STAGES(6),  .HALF_PS(3900)) u_ro_d (.en(run & sel_d), .osc(osc_d));
 
   // Counted signal: only the selected source, only inside the window.
-  wire cnt_src = run & ((osc_a  & sel_a)  | (osc_s  & sel_s)  | (osc_n & sel_n) |
-                        (osc_r  & sel_r)  | (osc_d  & sel_d)  | (ext_in & sel_e) |
-                        (osc_a2 & sel_a2) | (osc_s2 & sel_s2));
+  wire cnt_src = run & ((|pair_out) | (osc_n & sel_n) | (osc_r & sel_r) |
+                        (osc_d & sel_d) | (ext_in & sel_e));
 
   // ------------------------------------------------------------------ 16-bit ripple counter
   // Bit 0 toggles on every rising edge of cnt_src, bit i on every falling edge of bit i-1.
@@ -224,7 +244,7 @@ module tt_um_orlando_palma_ro_pvt (
   end
 
   assign uo_out  = raw_mode ? (nib_sel[0] ? cnt[15:8] : cnt[7:0]) : {done, seg};
-  assign uio_out = {stress_2, stress_1, ovf, busy, done, 3'b000};
+  assign uio_out = {addr_stress, any_stress, ovf, busy, done, 3'b000};
   assign uio_oe  = 8'b1111_1000;        // uio[2:0] inputs, uio[7:3] outputs
 
   // List all unused inputs to prevent warnings

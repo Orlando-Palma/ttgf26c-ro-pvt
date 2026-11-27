@@ -12,14 +12,24 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, Timer
 
 CLK_NS = 20                      # 50 MHz, as in src/config.json
+WINDOW_NS = 256 * CLK_NS         # WIN = 0
 SEG = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07,
        0x7F, 0x6F, 0x77, 0x7C, 0x39, 0x5E, 0x79, 0x71]
 
-SRC_A1, SRC_A1S, SRC_N, SRC_R, SRC_D, SRC_EXT, SRC_A2, SRC_A2S = 0, 1, 2, 3, 4, 5, 6, 7
+NPAIRS = 16
+ADDR_N, ADDR_R, ADDR_D, ADDR_EXT = 32, 33, 34, 35
+OP_SET, OP_CLEAR, OP_CLEAR_ALL = 0b01, 0b10, 0b11
 
-# counts of the ideal RTL ring models over 256 cycles of 20 ns (5.12 us):
-# half periods 5.000, 5.263, 5.500, 6.000, 6.500, 5.800 and 4.800 ns
-RING_COUNTS = {SRC_A1: 512, SRC_A1S: 486, SRC_N: 465, SRC_R: 426, SRC_D: 393, SRC_A2: 441, SRC_A2S: 533}
+
+def ring_half_ns(addr):
+    """Half period of the ideal RTL model behind each address (see HALF_PS in src/project.v)."""
+    if addr < 2 * NPAIRS:
+        return (4000 + 120 * addr) / 1000
+    return {ADDR_N: 3.7, ADDR_R: 3.8, ADDR_D: 3.9}[addr]
+
+
+def expected_count(addr):
+    return WINDOW_NS / (2 * ring_half_ns(addr))
 
 
 def is_gate_level(dut):
@@ -32,19 +42,25 @@ def is_gate_level(dut):
 
 
 class Inputs:
-    """Shadow copy of ui_in so that single bits can be changed without touching the rest."""
+    """Shadow copies of ui_in and uio_in so that fields can be changed independently."""
 
     def __init__(self, dut):
         self.dut = dut
-        self.value = 0
+        self.ui = 0
+        self.uio = 0
 
-    def write(self):
-        self.dut.ui_in.value = self.value
-
-    def set_field(self, lsb, width, val):
+    def set_ui(self, lsb, width, val):
         mask = ((1 << width) - 1) << lsb
-        self.value = (self.value & ~mask) | ((val << lsb) & mask)
-        self.write()
+        self.ui = (self.ui & ~mask) | ((val << lsb) & mask)
+        self.dut.ui_in.value = self.ui
+
+    def set_uio(self, val):
+        self.uio = val & 0x07
+        self.dut.uio_in.value = self.uio
+
+    def set_addr(self, addr):
+        self.set_ui(1, 3, addr & 0x7)       # A[2:0] on ui_in[3:1]
+        self.set_uio(addr >> 3)             # A[5:3] on uio_in[2:0]
 
 
 async def reset(dut):
@@ -60,26 +76,26 @@ async def reset(dut):
     return Inputs(dut)
 
 
-async def ext_clock(ui, half_ns, stop):
+async def ext_clock(inp, half_ns, stop):
     """Toggle ui_in[7] with the given half period until stop[0] becomes True."""
     level = 0
     while not stop[0]:
         await Timer(half_ns, unit="ns")
         level ^= 1
-        ui.set_field(7, 1, level)
-    ui.set_field(7, 1, 0)
+        inp.set_ui(7, 1, level)
+    inp.set_ui(7, 1, 0)
 
 
 def uio(dut):
     return dut.uio_out.value.to_unsigned()
 
 
-async def measure(dut, ui, src, win, timeout_cycles=20000):
-    ui.set_field(1, 3, src)
-    ui.set_field(4, 2, win)
-    ui.set_field(0, 1, 1)
+async def measure(dut, inp, addr, win, timeout_cycles=20000):
+    inp.set_addr(addr)
+    inp.set_ui(4, 2, win)
+    inp.set_ui(0, 1, 1)
     await ClockCycles(dut.clk, 4)
-    ui.set_field(0, 1, 0)
+    inp.set_ui(0, 1, 0)
     await ClockCycles(dut.clk, 2)
     assert (uio(dut) >> 4) & 1 == 1, "busy should be set after start"
     for _ in range(timeout_cycles):
@@ -89,116 +105,150 @@ async def measure(dut, ui, src, win, timeout_cycles=20000):
     else:
         raise AssertionError("measurement did not finish")
     assert (uio(dut) >> 4) & 1 == 0, "busy should be clear when done"
-    return await read_count(dut)
+    return await read_count(dut, inp)
 
 
-async def read_count(dut):
-    dut.uio_in.value = 0b100             # raw mode, low byte
+async def read_count(dut, inp):
+    inp.set_uio(0b100)                      # raw mode, low byte
     await ClockCycles(dut.clk, 1)
     lo = dut.uo_out.value.to_unsigned()
-    dut.uio_in.value = 0b101             # raw mode, high byte
+    inp.set_uio(0b101)                      # raw mode, high byte
     await ClockCycles(dut.clk, 1)
     hi = dut.uo_out.value.to_unsigned()
-    dut.uio_in.value = 0b000
+    inp.set_uio(0b000)
     await ClockCycles(dut.clk, 1)
     return (hi << 8) | lo, (uio(dut) >> 5) & 1
 
 
+async def stress_cmd(dut, inp, addr, op):
+    inp.set_addr(addr)
+    inp.set_ui(4, 2, op)
+    inp.set_ui(6, 1, 1)
+    await ClockCycles(dut.clk, 4)
+    inp.set_ui(6, 1, 0)
+    await ClockCycles(dut.clk, 4)
+
+
+async def stress_state(dut, inp, pair):
+    """(any pair stressed, addressed pair stressed) from uio_out[6] and uio_out[7]."""
+    inp.set_addr(2 * pair)
+    await ClockCycles(dut.clk, 1)
+    v = uio(dut)
+    return (v >> 6) & 1, (v >> 7) & 1
+
+
 @cocotb.test()
 async def test_reset_state(dut):
-    """After reset: digit 0 on the display, no decimal point, uio[2:0] inputs and uio[7:3] outputs."""
-    await reset(dut)
+    """After reset: digit 0 on the display, no flags, uio[2:0] inputs and uio[7:3] outputs."""
+    inp = await reset(dut)
     assert dut.uio_oe.value.to_unsigned() == 0xF8
     assert dut.uo_out.value.to_unsigned() == SEG[0]
     assert uio(dut) == 0x00
-    count, ovf = await read_count(dut)
+    count, ovf = await read_count(dut, inp)
     assert count == 0 and ovf == 0
 
 
 @cocotb.test()
 async def test_external_clock_count(dut):
     """External clock of 4 clock periods, windows of 256 and 1024 cycles: 64 and 256 counts."""
-    ui = await reset(dut)
+    inp = await reset(dut)
     stop = [False]
-    cocotb.start_soon(ext_clock(ui, 2 * CLK_NS, stop))
+    cocotb.start_soon(ext_clock(inp, 2 * CLK_NS, stop))
     for win, expected in ((0, 64), (1, 256)):
-        count, ovf = await measure(dut, ui, SRC_EXT, win)
+        count, ovf = await measure(dut, inp, ADDR_EXT, win)
         dut._log.info(f"window {win}: count {count} (expected {expected} +/- 1)")
         assert abs(count - expected) <= 1
         assert ovf == 0
         # done is shown on the decimal point; the display shows the selected nibble
         for k in range(4):
-            dut.uio_in.value = k
+            inp.set_uio(k)
             await ClockCycles(dut.clk, 1)
             assert dut.uo_out.value.to_unsigned() == 0x80 | SEG[(count >> (4 * k)) & 0xF]
-        dut.uio_in.value = 0
+        inp.set_uio(0)
     stop[0] = True
     await ClockCycles(dut.clk, 4)
 
 
 @cocotb.test()
-async def test_external_idle_stays_zero(dut):
-    """External source with no clock: the count stays 0 (no stray edges from the gating)."""
-    ui = await reset(dut)
-    for win in (0, 1):
-        count, ovf = await measure(dut, ui, SRC_EXT, win)
+async def test_empty_addresses_stay_zero(dut):
+    """Addresses 36 to 63 select nothing: the count stays 0 even with the external clock running."""
+    inp = await reset(dut)
+    stop = [False]
+    cocotb.start_soon(ext_clock(inp, 7, stop))
+    for addr in (36, 47, 63):
+        count, ovf = await measure(dut, inp, addr, 0)
         assert count == 0 and ovf == 0
+    stop[0] = True
+    await ClockCycles(dut.clk, 4)
 
 
 @cocotb.test()
 async def test_overflow_flag(dut):
     """External clock at 250 MHz over 16384 cycles: 81920 edges wrap to 16384 and set the flag."""
-    ui = await reset(dut)
+    inp = await reset(dut)
     stop = [False]
-    cocotb.start_soon(ext_clock(ui, 2, stop))
-    count, ovf = await measure(dut, ui, SRC_EXT, 3, timeout_cycles=20000)
+    cocotb.start_soon(ext_clock(inp, 2, stop))
+    count, ovf = await measure(dut, inp, ADDR_EXT, 3, timeout_cycles=20000)
     stop[0] = True
     dut._log.info(f"count {count}, overflow {ovf}")
     assert ovf == 1
     assert abs(count - (81920 - 65536)) <= 1
-    # a new measurement (external source, now idle) clears the counter and the flag
-    await ClockCycles(dut.clk, 4)
-    count, ovf = await measure(dut, ui, SRC_EXT, 0)
+    # a new measurement clears the counter and the flag
+    count, ovf = await measure(dut, inp, 40, 0)
     assert count == 0 and ovf == 0
 
 
 @cocotb.test()
 async def test_ring_multiplexer(dut):
-    """RTL only: each ring model gives its own count (window 256 cycles = 5.12 us)."""
+    """RTL only: every ring model (32 aging rings, N, R and D) gives its own count."""
     if is_gate_level(dut):
         dut._log.info("gate-level netlist: rings are not enabled in simulation, test skipped")
         return
-    ui = await reset(dut)
-    for src, exp in RING_COUNTS.items():
-        count, ovf = await measure(dut, ui, src, 0)
-        dut._log.info(f"source {src}: count {count} (model {exp})")
+    inp = await reset(dut)
+    for addr in list(range(2 * NPAIRS)) + [ADDR_N, ADDR_R, ADDR_D]:
+        count, ovf = await measure(dut, inp, addr, 0)
+        exp = expected_count(addr)
+        dut._log.info(f"address {addr}: count {count} (model {exp:.1f})")
         assert abs(count - exp) <= 2 and ovf == 0
     # longer window scales the count by 4
-    count, _ = await measure(dut, ui, SRC_A1, 1)
-    assert abs(count - 2048) <= 2
+    count, _ = await measure(dut, inp, 0, 1)
+    assert abs(count - 4 * expected_count(0)) <= 2
 
 
 @cocotb.test()
 async def test_independent_stress(dut):
-    """RTL only: the WIN pins latched on the STRESS edge pick which aging pair is stressed."""
+    """RTL only: stress commands set and clear one pair at a time without touching the others."""
     if is_gate_level(dut):
         dut._log.info("gate-level netlist: rings are not enabled in simulation, test skipped")
         return
-    ui = await reset(dut)
+    inp = await reset(dut)
 
-    def flags():
-        return (uio(dut) >> 6) & 0b11      # {pair 2, pair 1}
+    async def stressed_pairs():
+        out = set()
+        for p in range(NPAIRS):
+            _, this_s = await stress_state(dut, inp, p)
+            if this_s:
+                out.add(p)
+        any_s, _ = await stress_state(dut, inp, 0)
+        assert any_s == (1 if out else 0)
+        return out
 
-    for mask in (0b01, 0b10, 0b11, 0b00):
-        ui.set_field(4, 2, mask)            # choose the pairs with WIN ...
-        ui.set_field(6, 1, 1)               # ... and raise STRESS
-        await ClockCycles(dut.clk, 4)
-        assert flags() == mask, f"mask {mask:02b}: flags {flags():02b}"
-        # WIN can now change for a measurement without touching the stress selection
-        for src in (SRC_A1, SRC_A1S, SRC_A2, SRC_A2S):
-            count, _ = await measure(dut, ui, src, 0)
-            assert abs(count - RING_COUNTS[src]) <= 2
-            assert flags() == mask
-        ui.set_field(6, 1, 0)               # STRESS low stops every stressed copy
-        await ClockCycles(dut.clk, 4)
-        assert flags() == 0
+    assert await stressed_pairs() == set()
+    await stress_cmd(dut, inp, 2 * 3, OP_SET)          # pair 3 (reference address)
+    await stress_cmd(dut, inp, 2 * 10 + 1, OP_SET)     # pair 10 (stressable address)
+    await stress_cmd(dut, inp, 2 * 15, 0b00)           # no-op
+    assert await stressed_pairs() == {3, 10}
+
+    # measurements keep working while pairs are stressed, including the stressed ring itself
+    for addr in (2 * 3, 2 * 3 + 1, 2 * 10 + 1, 2 * 4 + 1, ADDR_R):
+        count, _ = await measure(dut, inp, addr, 0)
+        assert abs(count - expected_count(addr)) <= 2
+    assert await stressed_pairs() == {3, 10}
+
+    await stress_cmd(dut, inp, 2 * 3, OP_CLEAR)
+    assert await stressed_pairs() == {10}
+    await stress_cmd(dut, inp, 2 * 0, OP_SET)
+    await stress_cmd(dut, inp, 2 * 7, OP_SET)
+    assert await stressed_pairs() == {0, 7, 10}
+    await stress_cmd(dut, inp, 0, OP_CLEAR_ALL)
+    assert await stressed_pairs() == set()

@@ -1,9 +1,9 @@
 # Tiny Tapeout project information
 project:
-  title:        "Std-cell ring oscillator PVT and aging monitor"      # Project title
+  title:        "Std-cell ring oscillator aging and PVT monitor"      # Project title
   author:       "Orlando Arturo Palma Leon"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "Seven standard-cell ring oscillators and a shared counter that measure process, temperature, supply and aging on silicon"      # One line description of what your project does
+  description:  "16 independently stressable aging pairs of standard-cell ring oscillators, plus process rings, with a shared counter"      # One line description of what your project does
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
   clock_hz:     50000000       # Clock frequency in Hz (or 0 if not applicable)
 
@@ -24,13 +24,13 @@ project:
 pinout:
   # Inputs
   ui[0]: "START (rising edge starts a measurement)"
-  ui[1]: "SRC[0] (oscillator select)"
-  ui[2]: "SRC[1] (oscillator select)"
-  ui[3]: "SRC[2] (oscillator select)"
-  ui[4]: "WIN[0] (window = 2^(8+2*WIN) cycles; stress mask bit 0 on STRESS edge)"
-  ui[5]: "WIN[1] (window = 2^(8+2*WIN) cycles; stress mask bit 1 on STRESS edge)"
-  ui[6]: "STRESS (1 = stressed copies picked by the mask run continuously)"
-  ui[7]: "EXT_CLK (external clock, source 5)"
+  ui[1]: "A[0] (address bit 0)"
+  ui[2]: "A[1] (address bit 1)"
+  ui[3]: "A[2] (address bit 2)"
+  ui[4]: "WIN[0] (window 2^(8+2*WIN) / stress opcode bit 0)"
+  ui[5]: "WIN[1] (window 2^(8+2*WIN) / stress opcode bit 1)"
+  ui[6]: "STRESS (rising edge executes a stress command)"
+  ui[7]: "EXT_CLK (external clock, address 35)"
 
   # Outputs
   uo[0]: "SEG_A / count bit 0 or 8 in raw mode"
@@ -43,14 +43,14 @@ pinout:
   uo[7]: "DP = DONE / count bit 7 or 15 in raw mode"
 
   # Bidirectional pins
-  uio[0]: "NIB[0] input (nibble shown / byte in raw mode)"
-  uio[1]: "NIB[1] input (nibble shown)"
-  uio[2]: "RAW input (1 = uo_out shows a count byte)"
+  uio[0]: "A[3] on START/STRESS edge; NIB[0] / byte select afterwards"
+  uio[1]: "A[4] on START/STRESS edge; NIB[1] afterwards"
+  uio[2]: "A[5] on START/STRESS edge; RAW mode afterwards"
   uio[3]: "DONE output"
   uio[4]: "BUSY output"
   uio[5]: "OVERFLOW output"
-  uio[6]: "STRESS1 output (aging pair 1 stressed)"
-  uio[7]: "STRESS2 output (aging pair 2 stressed)"
+  uio[6]: "ANY_STRESS output (some pair is stressed)"
+  uio[7]: "PAIR_STRESS output (addressed pair is stressed)"
 
 # Do not change!
 yaml_version: 6
