@@ -3,7 +3,7 @@ project:
   title:        "Std-cell ring oscillator PVT and aging monitor"      # Project title
   author:       "Orlando Arturo Palma Leon"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "Five standard-cell ring oscillators and a shared counter that measure temperature, supply and aging effects on silicon"      # One line description of what your project does
+  description:  "Seven standard-cell ring oscillators and a shared counter that measure process, temperature, supply and aging on silicon"      # One line description of what your project does
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
   clock_hz:     50000000       # Clock frequency in Hz (or 0 if not applicable)
 
@@ -27,9 +27,9 @@ pinout:
   ui[1]: "SRC[0] (oscillator select)"
   ui[2]: "SRC[1] (oscillator select)"
   ui[3]: "SRC[2] (oscillator select)"
-  ui[4]: "WIN[0] (window = 2^(8+2*WIN) clock cycles)"
-  ui[5]: "WIN[1] (window = 2^(8+2*WIN) clock cycles)"
-  ui[6]: "STRESS (1 = ring A' runs continuously)"
+  ui[4]: "WIN[0] (window = 2^(8+2*WIN) cycles; stress mask bit 0 on STRESS edge)"
+  ui[5]: "WIN[1] (window = 2^(8+2*WIN) cycles; stress mask bit 1 on STRESS edge)"
+  ui[6]: "STRESS (1 = stressed copies picked by the mask run continuously)"
   ui[7]: "EXT_CLK (external clock, source 5)"
 
   # Outputs
@@ -49,8 +49,8 @@ pinout:
   uio[3]: "DONE output"
   uio[4]: "BUSY output"
   uio[5]: "OVERFLOW output"
-  uio[6]: "COUNT[7] output (selected oscillator / 256)"
-  uio[7]: "WINDOW output (high while counting)"
+  uio[6]: "STRESS1 output (aging pair 1 stressed)"
+  uio[7]: "STRESS2 output (aging pair 2 stressed)"
 
 # Do not change!
 yaml_version: 6
