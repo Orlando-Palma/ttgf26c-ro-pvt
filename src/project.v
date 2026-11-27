@@ -4,18 +4,25 @@
  *
  * Standard-cell ring-oscillator aging and PVT monitor (GF180MCU, Tiny Tapeout 1x1).
  *
- * 24 independent aging pairs (48 identical inverter rings) plus three rings of other cell types,
+ * 12 independent aging pairs, grouped in 4 experiment sets, plus three rings of other cell types,
  * all built only from gf180mcu_fd_sc_mcu7t5v0 standard cells, share one 16-bit ripple counter.
- * A measurement enables one ring for 2^(8+2*WIN) clock cycles and counts its rising edges.
+ * A measurement enables one ring, lets it settle for 3 clock cycles, then counts its rising edges
+ * for 2^(8+2*WIN) cycles.
  *
- * Address A[5:0] = {uio_in[2:0], ui_in[3:1]}, sampled on START (measurement) or STRESS (command):
- *   A = 0..47 : aging pair P = A[5:1]; A[0] = 0 reference ring, A[0] = 1 stressable ring
+ * Address A[5:0] = {uio_in[2:0], ui_in[3:1]}, sampled on START (measurement) or STRESS (command).
+ * Pair P = A[5:1]; A[0] = 0 is the reference ring, A[0] = 1 the stressable ring.
+ *   A = 0..7  : pairs 0-3,  inverter rings      (NAND2 + 34 inv_1): AC stress vs. DC-stressed reference
+ *   A = 8..15 : pairs 4-7,  gated NAND2 rings   (35 stages)       : reference free of BTI stress
+ *   A = 16..23: pairs 8-11, gated NAND2 rings   (71 stages, f/2)  : same, half the switching rate
  *   A = 48    : ring N  - NAND2 + 26 nand2_1 (inputs tied, stacked nMOS)
  *   A = 49    : ring R  - NAND2 + 14 nor3_1  (inputs tied, three stacked pMOS)
  *   A = 50    : ring D  - NAND2 + 6 dlyb_1   (delay cells)
  *   A = 51    : external clock on ui_in[7]
- *   A = 52..63: nothing (the count must stay 0)
- * Every ring is NAND2-enabled: NAND2 + 34 inv_1 for the aging rings.
+ *   A = 24..47, 52..63: nothing (the count must stay 0)
+ * Experiment set k = pairs {k, 4+k, 8+k}. In a gated NAND2 ring every stage is a NAND2 with the
+ * enable on its bottom-nMOS input: when stopped, every node idles at 1, so the signal pMOS see
+ * Vgs = 0 (no NBTI). The enable is released in two phases (even stages, then odd stages ~2 ns later)
+ * so that the ring starts with a single wavefront, in its fundamental mode.
  *
  * Stress commands, on the rising edge of STRESS (ui_in[6]), with WIN (ui_in[5:4]) as opcode:
  *   01: start stressing pair P (its stressable ring runs continuously)
@@ -45,7 +52,7 @@ module tt_um_orlando_palma_ro_pvt (
 );
 
   // ------------------------------------------------------------------ inputs
-  localparam integer NPAIRS = 24;
+  localparam integer NPAIRS = 12;     // 4 inverter + 4 gated short + 4 gated long
 
   wire       start_in  = ui_in[0];                // rising edge starts a measurement
   wire [5:0] addr_in   = {uio_in[2:0], ui_in[3:1]};
@@ -62,7 +69,8 @@ module tt_um_orlando_palma_ro_pvt (
   reg  [2:0]  start_sync;               // [1:0] synchronizer, [2] previous value
   reg  [5:0]  sel;                      // address latched at start
   reg  [1:0]  win;                      // window latched at start
-  reg         run;                      // measurement window (enables the selected ring)
+  reg         ren;                      // ring enable: from the clear phase to the end of the window
+  reg         run;                      // measurement window (gates the counter)
   reg         clr_n;                    // asynchronous clear of the ripple counter
   reg         done;
   reg  [13:0] wcnt;                     // window / sequencing counter
@@ -88,6 +96,7 @@ module tt_um_orlando_palma_ro_pvt (
       start_sync <= 3'b000;
       sel        <= 6'd0;
       win        <= 2'd0;
+      ren        <= 1'b0;
       run        <= 1'b0;
       clr_n      <= 1'b0;
       done       <= 1'b0;
@@ -105,6 +114,7 @@ module tt_um_orlando_palma_ro_pvt (
             win   <= win_in;
             done  <= 1'b0;
             clr_n <= 1'b0;              // clear the counter
+            ren   <= 1'b1;              // start the ring now: it settles before the window opens
             wcnt  <= 14'd0;
             state <= S_CLR;
           end else if (stress_rise) begin
@@ -126,6 +136,7 @@ module tt_um_orlando_palma_ro_pvt (
           wcnt <= wcnt + 14'd1;
           if (wcnt == wlast) begin
             run   <= 1'b0;
+            ren   <= 1'b0;
             wcnt  <= 14'd0;
             state <= S_STOP;
           end
@@ -147,15 +158,15 @@ module tt_um_orlando_palma_ro_pvt (
   // ------------------------------------------------------------------ stress commands
   reg  [NPAIRS-1:0] stress;             // one bit per aging pair
   wire [4:0]        pair_sel = sel[5:1];
-  wire              pair_ok  = (pair_sel < 5'd24);   // NPAIRS
+  wire              pair_ok  = (pair_sel < 5'd12);   // NPAIRS
 
   always @(posedge clk) begin
     if (!rst_n) begin
       stress <= {NPAIRS{1'b0}};
     end else if (cmd_pend) begin
       case (win)
-        2'b01:   if (pair_ok) stress[pair_sel] <= 1'b1;
-        2'b10:   if (pair_ok) stress[pair_sel] <= 1'b0;
+        2'b01:   if (pair_ok) stress[pair_sel[3:0]] <= 1'b1;
+        2'b10:   if (pair_ok) stress[pair_sel[3:0]] <= 1'b0;
         2'b11:   stress <= {NPAIRS{1'b0}};
         default: ;
       endcase
@@ -163,7 +174,7 @@ module tt_um_orlando_palma_ro_pvt (
   end
 
   wire any_stress  = |stress;
-  wire addr_stress = pair_ok & stress[pair_sel];   // pair addressed by the last START / STRESS
+  wire addr_stress = pair_ok & stress[pair_sel[3:0]];   // pair addressed by the last START / STRESS
 
   // ------------------------------------------------------------------ oscillators
   wire sel_n = (sel == 6'd48);
@@ -173,25 +184,33 @@ module tt_um_orlando_palma_ro_pvt (
 
   wire [NPAIRS-1:0] pair_out;
 
+  // (HALF_PS only sets the ideal oscillator used in RTL simulation: half period = 3000 + 100*A ps)
   genvar gp;
   generate
     for (gp = 0; gp < NPAIRS; gp = gp + 1) begin : g_pair
       wire sel_ref = (sel[5:1] == gp) & ~sel[0];
       wire sel_str = (sel[5:1] == gp) &  sel[0];
+      wire en_ref  = ren & sel_ref;
+      wire en_str  = (ren & sel_str) | stress[gp];
       wire osc_ref, osc_str;
-      // (HALF_PS only sets the ideal oscillator used in RTL simulation)
-      opl_ro_inv #(.N_STAGES(34), .HALF_PS(3000 + 200 * gp)) u_ro_ref (
-          .en(run & sel_ref), .osc(osc_ref));
-      opl_ro_inv #(.N_STAGES(34), .HALF_PS(3100 + 200 * gp)) u_ro_str (
-          .en((run & sel_str) | stress[gp]), .osc(osc_str));
+      if (gp < 4) begin : g_inv
+        opl_ro_inv   #(.N_STAGES(34), .HALF_PS(3000 + 200 * gp)) u_ro_ref (.en(en_ref), .osc(osc_ref));
+        opl_ro_inv   #(.N_STAGES(34), .HALF_PS(3100 + 200 * gp)) u_ro_str (.en(en_str), .osc(osc_str));
+      end else if (gp < 8) begin : g_gs
+        opl_ro_gnand #(.N_STAGES(35), .HALF_PS(3000 + 200 * gp)) u_ro_ref (.en(en_ref), .osc(osc_ref));
+        opl_ro_gnand #(.N_STAGES(35), .HALF_PS(3100 + 200 * gp)) u_ro_str (.en(en_str), .osc(osc_str));
+      end else begin : g_gl
+        opl_ro_gnand #(.N_STAGES(71), .HALF_PS(3000 + 200 * gp)) u_ro_ref (.en(en_ref), .osc(osc_ref));
+        opl_ro_gnand #(.N_STAGES(71), .HALF_PS(3100 + 200 * gp)) u_ro_str (.en(en_str), .osc(osc_str));
+      end
       assign pair_out[gp] = (osc_ref & sel_ref) | (osc_str & sel_str);
     end
   endgenerate
 
   wire osc_n, osc_r, osc_d;
-  opl_ro_nand #(.N_STAGES(26), .HALF_PS(2600)) u_ro_n (.en(run & sel_n), .osc(osc_n));
-  opl_ro_nor  #(.N_STAGES(14), .HALF_PS(2700)) u_ro_r (.en(run & sel_r), .osc(osc_r));
-  opl_ro_dly  #(.N_STAGES(6),  .HALF_PS(2800)) u_ro_d (.en(run & sel_d), .osc(osc_d));
+  opl_ro_nand #(.N_STAGES(26), .HALF_PS(2600)) u_ro_n (.en(ren & sel_n), .osc(osc_n));
+  opl_ro_nor  #(.N_STAGES(14), .HALF_PS(2700)) u_ro_r (.en(ren & sel_r), .osc(osc_r));
+  opl_ro_dly  #(.N_STAGES(6),  .HALF_PS(2800)) u_ro_d (.en(ren & sel_d), .osc(osc_d));
 
   // Counted signal: only the selected source, only inside the window.
   wire cnt_src = run & ((|pair_out) | (osc_n & sel_n) | (osc_r & sel_r) |
@@ -386,6 +405,33 @@ module opl_ro_dly #(parameter N_STAGES = 6, parameter HALF_PS = 6500) (    // no
   wire _unused_p = &{HALF_PS[0], 1'b0};
 endmodule
 
+// Gated NAND2 ring: every stage is a NAND2 (A1 = signal, top nMOS; A2 = enable, bottom nMOS).
+// en = 0 forces every node to 1: the signal pMOS idle at Vgs = 0 and are not BTI-stressed; only the
+// enable pMOS sit at Vgs = -VDD, and they are off (in parallel, unused) while the ring runs.
+// Release in two phases: even stages on en_a, odd stages on en_b (en delayed by a dlyc_1). With an
+// odd ring, releasing the even stages first leaves a single stage ready to switch, so the ring
+// starts with one wavefront (fundamental mode). Released all at once, it can lock into a harmonic.
+module opl_ro_gnand #(parameter N_STAGES = 35, parameter HALF_PS = 5000) (   // N_STAGES odd
+    input  wire en,
+    output wire osc
+);
+  wire [N_STAGES-1:0] n;                // n[i] = input of stage i; stage i drives n[(i+1) % N_STAGES]
+  wire en_a, en_d, en_b;
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4  u_bufa (.I(en),   .Z(en_a));
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__dlyc_1 u_dly  (.I(en),   .Z(en_d));
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4  u_bufb (.I(en_d), .Z(en_b));
+  genvar i;
+  generate
+    for (i = 0; i < N_STAGES; i = i + 1) begin : g_st
+      (* keep *) gf180mcu_fd_sc_mcu7t5v0__nand2_1 u_st (
+          .A1(n[i]), .A2((i % 2 == 0) ? en_a : en_b), .ZN(n[(i + 1) % N_STAGES]));
+    end
+  endgenerate
+  // buffered tap (idles at 0, like the other rings)
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__inv_1 u_tap (.I(n[2]), .ZN(osc));
+  wire _unused_p = &{HALF_PS[0], 1'b0};
+endmodule
+
 `else
 
 // ---------------------------------------------------------------------- simulation models
@@ -423,6 +469,11 @@ module opl_ro_nor #(parameter N_STAGES = 14, parameter HALF_PS = 6000) (
 endmodule
 
 module opl_ro_dly #(parameter N_STAGES = 6, parameter HALF_PS = 6500) (
+    input wire en, output wire osc);
+  opl_ro_model #(.HALF_PS(HALF_PS)) m (.en(en), .osc(osc));
+endmodule
+
+module opl_ro_gnand #(parameter N_STAGES = 35, parameter HALF_PS = 5000) (
     input wire en, output wire osc);
   opl_ro_model #(.HALF_PS(HALF_PS)) m (.en(en), .osc(osc));
 endmodule

@@ -16,7 +16,7 @@ WINDOW_NS = 256 * CLK_NS         # WIN = 0
 SEG = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07,
        0x7F, 0x6F, 0x77, 0x7C, 0x39, 0x5E, 0x79, 0x71]
 
-NPAIRS = 24
+NPAIRS = 12                      # pairs 0-3 inverter, 4-7 gated 35-stage, 8-11 gated 71-stage
 ADDR_N, ADDR_R, ADDR_D, ADDR_EXT = 48, 49, 50, 51
 OP_SET, OP_CLEAR, OP_CLEAR_ALL = 0b01, 0b10, 0b11
 
@@ -172,11 +172,11 @@ async def test_external_clock_count(dut):
 
 @cocotb.test()
 async def test_empty_addresses_stay_zero(dut):
-    """Addresses 52 to 63 select nothing: the count stays 0 even with the external clock running."""
+    """Addresses 24 to 47 and 52 to 63 select nothing: the count stays 0 even with the external clock running."""
     inp = await reset(dut)
     stop = [False]
     cocotb.start_soon(ext_clock(inp, 7, stop))
-    for addr in (52, 57, 63):
+    for addr in (24, 37, 47, 52, 57, 63):
         count, ovf = await measure(dut, inp, addr, 0)
         assert count == 0 and ovf == 0
     stop[0] = True
@@ -201,7 +201,7 @@ async def test_overflow_flag(dut):
 
 @cocotb.test()
 async def test_ring_multiplexer(dut):
-    """RTL only: every ring model (48 aging rings, N, R and D) gives its own count."""
+    """RTL only: every ring model (24 aging rings, N, R and D) gives its own count."""
     if is_gate_level(dut):
         dut._log.info("gate-level netlist: rings are not enabled in simulation, test skipped")
         return
@@ -237,8 +237,9 @@ async def test_independent_stress(dut):
     assert await stressed_pairs() == set()
     await stress_cmd(dut, inp, 2 * 3, OP_SET)          # pair 3 (reference address)
     await stress_cmd(dut, inp, 2 * 10 + 1, OP_SET)     # pair 10 (stressable address)
-    await stress_cmd(dut, inp, 2 * 23, 0b00)           # no-op
+    await stress_cmd(dut, inp, 2 * 11, 0b00)           # no-op
     await stress_cmd(dut, inp, ADDR_N, OP_SET)         # not a pair: ignored
+    await stress_cmd(dut, inp, 2 * 15, OP_SET)         # empty address (pair 15 does not exist): ignored
     assert await stressed_pairs() == {3, 10}
 
     # measurements keep working while pairs are stressed, including the stressed ring itself
@@ -250,7 +251,7 @@ async def test_independent_stress(dut):
     await stress_cmd(dut, inp, 2 * 3, OP_CLEAR)
     assert await stressed_pairs() == {10}
     await stress_cmd(dut, inp, 2 * 0, OP_SET)
-    await stress_cmd(dut, inp, 2 * 23 + 1, OP_SET)
-    assert await stressed_pairs() == {0, 10, 23}
+    await stress_cmd(dut, inp, 2 * 11 + 1, OP_SET)
+    assert await stressed_pairs() == {0, 10, 11}
     await stress_cmd(dut, inp, 0, OP_CLEAR_ALL)
     assert await stressed_pairs() == set()
