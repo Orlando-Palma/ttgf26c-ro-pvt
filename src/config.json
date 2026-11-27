@@ -26,6 +26,11 @@
   "//": "Ring oscillators: the resizer must not resize or buffer the ring parts (Wokwi part ids ro_*).",
   "//": "src/cells.v maps those parts to fixed gf180mcu_fd_sc_mcu7t5v0 cells.",
   "RSZ_DONT_TOUCH_RX": "ro_",
+  "//": "Wokwi names every net netN, so the regex above protects the ring cells but not the nets",
+  "//": "between them, and slew/cap design repair fails (RSZ-3006) when it tries to buffer a ring node.",
+  "//": "Design repair is therefore off; timing repair (setup/hold) still runs on the clocked logic.",
+  "RUN_POST_GPL_DESIGN_REPAIR": false,
+  "RUN_POST_GRT_DESIGN_REPAIR": false,
   "//": "Never use delay cells as buffers (the D ring uses dlyb_1 on purpose).",
   "EXTRA_EXCLUDED_CELLS": ["gf180mcu_fd_sc_mcu7t5v0__dly*"],
 
