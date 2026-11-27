@@ -9,9 +9,9 @@ You can also include images in this folder and reference them in the markdown. E
 
 ## How it works
 
-This project is an on-chip aging and PVT test structure built only from GF180MCU standard cells (`gf180mcu_fd_sc_mcu7t5v0`). It holds 35 ring oscillators:
+This project is an on-chip aging and PVT test structure built only from GF180MCU standard cells (`gf180mcu_fd_sc_mcu7t5v0`). It holds 51 ring oscillators:
 
-- **16 independent aging pairs.** Each pair is two identical inverter rings: a reference copy and a stressable copy. Each pair has its own stress switch, so it can be aged in its own round of experiments and set aside afterwards.
+- **24 independent aging pairs.** Each pair is two identical inverter rings: a reference copy and a stressable copy. Each pair has its own stress switch, so it can be aged in its own round of experiments and set aside afterwards.
 - **Three rings of other cell types** (NAND2, NOR3, delay cells). They react differently to process and serve as observables for process and temperature studies.
 
 A shared counter turns the selected ring's frequency into a number that can be read on the demo board. This is the fully digital, silicon counterpart of the author's open notebook *Separating temperature from supply with two ring oscillators in GF180MCU* (IEEE SSCS Code-a-Chip, ISSCC 2027).
@@ -24,12 +24,12 @@ A six-bit address A = {`uio[2:0]`, `ui[3:1]`} is sampled on the rising edge of `
 
 | A | Source | Cells |
 |---|---|---|
-| 0 to 31 | aging pair P = A[4:1]. A[0] = 0 selects the reference ring, A[0] = 1 the stressable ring | NAND2 + 34 `inv_1` each |
-| 32 | ring N | NAND2 + 26 `nand2_1` (inputs tied): two stacked nMOS per stage |
-| 33 | ring R | NAND2 + 14 `nor3_1` (inputs tied): three stacked pMOS per stage |
-| 34 | ring D | NAND2 + 6 `dlyb_1`: delay cells, chains with stacked minimum-size devices |
-| 35 | external clock on `ui[7]` | tests and calibrates the counter |
-| 36 to 63 | nothing | the count must stay 0 (self-test) |
+| 0 to 47 | aging pair P = A[5:1]. A[0] = 0 selects the reference ring, A[0] = 1 the stressable ring | NAND2 + 34 `inv_1` each |
+| 48 | ring N | NAND2 + 26 `nand2_1` (inputs tied): two stacked nMOS per stage |
+| 49 | ring R | NAND2 + 14 `nor3_1` (inputs tied): three stacked pMOS per stage |
+| 50 | ring D | NAND2 + 6 `dlyb_1`: delay cells, chains with stacked minimum-size devices |
+| 51 | external clock on `ui[7]` | tests and calibrates the counter |
+| 52 to 63 | nothing | the count must stay 0 (self-test) |
 
 For example, pair 5 has its reference at A = 10 (`uio[2:0]` = 001, `ui[3:1]` = 010) and its stressable ring at A = 11 (`uio[2:0]` = 001, `ui[3:1]` = 011).
 
@@ -67,7 +67,7 @@ Each aging pair has its own stress bit. A command runs on the rising edge of `ST
 | 11 | stop stressing every pair |
 | 00 | no operation |
 
-Stressing a pair never touches the others, and stressed pairs stay stressed until a stop command or a reset. `uio[6]` is high while any pair is stressed. `uio[7]` shows the stress state of the pair currently addressed by the pins, so the state of every pair can be read back by stepping through the addresses. Each stressed ring adds about 0.36 mW. With all 16 stressed, the block draws about 6 mW.
+Stressing a pair never touches the others, and stressed pairs stay stressed until a stop command or a reset. `uio[6]` is high while any pair is stressed. `uio[7]` shows the stress state of the pair currently addressed by the pins, so the state of every pair can be read back by stepping through the addresses. Each stressed ring adds about 0.36 mW. With all 24 stressed, the block draws about 9 mW.
 
 ### Outputs
 
@@ -87,7 +87,7 @@ where r(0) is measured before the pair is first stressed and removes the static 
 
 The reference copy is not unstressed. A stopped ring holds its nodes at 1, 0, 1, 0..., so half of its pMOS sit at V_GS = -3.3 V (DC NBTI stress) for as long as the chip is powered, and the cell library offers no power gating. r(t) therefore measures the *difference* between switching (AC) stress on every stage of the running copy and static (DC) stress on half the stages of the stopped copy, plus hot-carrier degradation in the running copy. It is a stressed versus reference comparison in the spirit of the *silicon odometer* [Kim 2007], with that caveat.
 
-Pairs that are never stressed keep both copies under the same static stress, so their ratios should stay flat. They are the control of each experiment. With 16 pairs, one die supports many rounds, for example different stress durations or temperatures, a few pairs at a time. Repeated pairs under the same conditions give the spread of the aging itself.
+Pairs that are never stressed keep both copies under the same static stress, so their ratios should stay flat. They are the control of each experiment. With 24 pairs, one die supports many rounds, for example different stress durations or temperatures, a few pairs at a time. Repeated pairs under the same conditions give the spread of the aging itself.
 
 BTI partly recovers within microseconds to milliseconds once the stress is removed. Measure the stressable ring while its pair is still stressed, since it is running anyway, and the reference immediately after.
 
@@ -103,10 +103,10 @@ The rings N, R and D load nMOS and pMOS differently. In simulation, ln f_R - ln 
 You need the Tiny Tapeout demo board and TT Commander. Values below assume a 50 MHz project clock. Any known clock works: replace f_clk in the formula.
 
 1. Select this project in TT Commander, set the clock to 50 MHz and pulse reset. The display shows `0`, with the decimal point off.
-2. **Check the counter with the external clock.** Feed a known clock into `ui[7]`, for example from the RP2040 or a signal generator. Set A = 35 (`uio[2:0]` = 100, `ui[3:1]` = 011) and `WIN` = 0, then toggle `START` (`ui[0]`) from 0 to 1. The decimal point lights when the measurement is done. Read the count nibble by nibble with `uio[1:0]` and check that N = f_ext * 5.12 us. A = 40 must read 0.
+2. **Check the counter with the external clock.** Feed a known clock into `ui[7]`, for example from the RP2040 or a signal generator. Set A = 51 (`uio[2:0]` = 110, `ui[3:1]` = 011) and `WIN` = 0, then toggle `START` (`ui[0]`) from 0 to 1. The decimal point lights when the measurement is done. Read the count nibble by nibble with `uio[1:0]` and check that N = f_ext * 5.12 us. A = 60 must read 0.
 3. **Read a ring.** Set an address (for example A = 0, reference of pair 0), `WIN` = 3, and toggle `START`. Read the four nibbles (`uio[1:0]` = 3, 2, 1, 0, most significant first). The decimal point stays on when done. Compute f_osc = N * 50 MHz / 16384. Expect roughly 80 to 110 MHz at room temperature, about 26,000 to 36,000 counts.
 4. **Raw reading.** Set `uio[2]` = 1. `uo_out` then shows the low byte (`uio[0]` = 0) or high byte (`uio[0]` = 1) as eight bits, which an RP2040 script can read directly.
-5. **Baseline.** Before any stress, measure all 32 aging rings (A = 0 to 31) with `WIN` = 3 and record r(0) for every pair.
+5. **Baseline.** Before any stress, measure all 48 aging rings (A = 0 to 47) with `WIN` = 3 and record r(0) for every pair.
 6. **Age a pair.** Address the pair (for example A = 6 for pair 3), set `WIN` = 01 and toggle `STRESS` (`ui[6]`) from 0 to 1. `uio[7]` goes high while that pair is addressed. Leave the board powered. Every few hours or days, measure the stressable ring (A = 7) and then the reference (A = 6) with `WIN` = 3, and log r(t). Stop with `WIN` = 10 on the same address, or stop all with `WIN` = 11. After the stress ends, keep measuring to see the recovery.
 7. **Temperature and process (optional).** Record N for rings N, R and D, and for a reference ring, at several known temperatures (a hot plate or a heat gun with a thermocouple near the chip). Compare chips or boards for the process fingerprint.
 
