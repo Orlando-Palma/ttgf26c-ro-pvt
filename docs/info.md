@@ -9,55 +9,81 @@ You can also include images in this folder and reference them in the markdown. E
 
 ## How it works
 
-This project is an on-chip aging and PVT test structure built only from GF180MCU standard cells (`gf180mcu_fd_sc_mcu7t5v0`). It holds 51 ring oscillators:
+This project is an on-chip aging and PVT test structure built only from GF180MCU standard cells (`gf180mcu_fd_sc_mcu7t5v0`). It holds 27 ring oscillators:
 
-- **24 independent aging pairs.** Each pair is two identical inverter rings: a reference copy and a stressable copy. Each pair has its own stress switch, so it can be aged in its own round of experiments and set aside afterwards.
-- **Three rings of other cell types** (NAND2, NOR3, delay cells). They react differently to process and serve as observables for process and temperature studies.
+- **12 independent aging pairs, grouped in 4 experiment sets.** Each pair is a reference copy and a stressable copy of the same ring, with its own stress switch. A set has three pairs that are aged together:
+  - an **inverter pair** (34 `inv_1`): the classic stressed-versus-reference comparison, in which the stopped reference itself carries DC stress;
+  - a **gated NAND2 pair** (35 stages) whose stopped reference carries no BTI stress on the devices that set its delay;
+  - a **gated NAND2 pair with twice the stages** (71 stages, half the frequency): same devices and duty cycle, half the switching rate.
+  Comparing the two gated pairs separates bias temperature instability (BTI) from hot-carrier degradation (HCI).
+- **Three rings of other cell types** (NAND2, NOR3, delay cells) for process and temperature studies.
 
 A shared counter turns the selected ring's frequency into a number that can be read on the demo board. This is the fully digital, silicon counterpart of the author's open notebook *Separating temperature from supply with two ring oscillators in GF180MCU* (IEEE SSCS Code-a-Chip, ISSCC 2027).
 
 ### Address map
 
-Every ring starts with a NAND2 whose second input closes the loop, so it oscillates only while it is enabled. Each ring drives the rest of the logic through its own `inv_1` tap. The rings are explicit standard-cell instances marked `keep`, and the resizer is told not to touch them (`RSZ_DONT_TOUCH_RX` in `src/config.json`).
+The rings are explicit standard-cell instances marked `keep`, and the resizer is told not to touch them (`RSZ_DONT_TOUCH_RX` in `src/config.json`). Each ring drives the rest of the logic through its own `inv_1` tap, which idles at 0.
 
-A six-bit address A = {`uio[2:0]`, `ui[3:1]`} is sampled on the rising edge of `START` (measurement) or `STRESS` (stress command):
+A six-bit address A = {`uio[2:0]`, `ui[3:1]`} is sampled on the rising edge of `START` (measurement) or `STRESS` (stress command). Pair P = A[5:1]; A[0] = 0 selects the reference ring, A[0] = 1 the stressable ring.
 
 | A | Source | Cells |
 |---|---|---|
-| 0 to 47 | aging pair P = A[5:1]. A[0] = 0 selects the reference ring, A[0] = 1 the stressable ring | NAND2 + 34 `inv_1` each |
+| 0 to 7 | pairs 0 to 3: inverter rings | NAND2 enable + 34 `inv_1` each |
+| 8 to 15 | pairs 4 to 7: gated NAND2 rings | 35 `nand2_1`, enable on every stage |
+| 16 to 23 | pairs 8 to 11: gated NAND2 rings, f/2 | 71 `nand2_1`, enable on every stage |
 | 48 | ring N | NAND2 + 26 `nand2_1` (inputs tied): two stacked nMOS per stage |
 | 49 | ring R | NAND2 + 14 `nor3_1` (inputs tied): three stacked pMOS per stage |
-| 50 | ring D | NAND2 + 6 `dlyb_1`: delay cells, chains with stacked minimum-size devices |
+| 50 | ring D | NAND2 + 6 `dlyb_1`: delay cells |
 | 51 | external clock on `ui[7]` | tests and calibrates the counter |
-| 52 to 63 | nothing | the count must stay 0 (self-test) |
+| 24 to 47, 52 to 63 | nothing | the count must stay 0 (self-test) |
 
-For example, pair 5 has its reference at A = 10 (`uio[2:0]` = 001, `ui[3:1]` = 010) and its stressable ring at A = 11 (`uio[2:0]` = 001, `ui[3:1]` = 011).
+**Experiment set k (k = 0 to 3) is pairs {k, 4 + k, 8 + k}**, that is addresses {2k, 2k + 1}, {8 + 2k, 9 + 2k} and {16 + 2k, 17 + 2k}. For example, set 1 is pairs 1, 5 and 9: references at A = 2, 10, 18 and stressable rings at A = 3, 11, 19.
 
-The rings were simulated in ngspice with the cells' own CDL netlists, the GF180MCU device models (`gf180mcu_fd_pr`, `nfet_05v0` / `pfet_05v0`) and the mean wiring capacitance per ring node extracted from the final layout (nominal SPEF: 0.45 to 0.86 fF). Expected frequencies:
+### The gated NAND2 ring
 
-| Ring | typical, 25 C, 3.3 V (MHz) | ss, 125 C, 3.0 V (MHz) | ff, -40 C, 3.6 V (MHz) | TC (%/C) | Supply sensitivity (%/V) |
-|---|---|---|---|---|---|
-| aging rings (inv_1) | 178 | 94 | 290 | -0.223 | 30.7 |
-| N (nand2_1) | 142 | 73 | 237 | -0.251 | 31.6 |
-| R (nor3_1) | 129 | 64 | 227 | -0.257 | 37.5 |
-| D (dlyb_1) | 118 | 61 | 201 | -0.248 | 33.6 |
+Every stage is a `nand2_1` with the ring signal on A1 (top nMOS) and the enable on A2 (bottom nMOS). With the enable low, every stage output is forced to 1:
 
-TC and supply sensitivity are relative to f at 25 C and 3.3 V, typical corner. At 290 MHz the first counter flip-flop sees 1.7 ns half periods, about twice its 0.8 ns minimum pulse width at typical. The path from the rings to the counter is not covered by static timing analysis.
+- the signal pMOS sit at V_GS = 0 and carry no NBTI stress;
+- the enable pMOS sit at V_GS = -3.3 V, but they are off and in parallel while the ring runs, so they barely affect its delay;
+- the signal nMOS see V_GS of about 0.8 V (their source floats near VDD - V_TH): negligible stress.
+
+Simulated sensitivity of the 35-stage ring (typical, 25 C, 3.3 V), per 10 mV of |V_TH| shift: signal pMOS -0.272 %, enable pMOS +0.0017 % (160 times smaller), signal nMOS -0.233 %, enable nMOS -0.060 %. The signal-pMOS sensitivity equals that of the inverter ring.
+
+Released all at once, a ring whose nodes all idle at 1 starts with every stage switching together and can lock into a harmonic: in simulation, 7 of 20 Monte Carlo samples stayed at about three times the fundamental. The enable is therefore released in two phases: even stages first (a `buf_4`), odd stages about 1 to 3 ns later (through a `dlyc_1`). With an odd number of stages this leaves a single stage ready to switch, so the ring starts with one wavefront. Long rings split each phase over two chained `buf_4` to respect the 0.2 pF max-capacitance limit.
+
+Checked on the final layout at transistor level, with the extracted RC of every net of the ring (pairs 4 and 8, both copies; ff, typical, ss, fs, sf corners plus 32 Monte Carlo samples of local mismatch in ff): the odd-stage enable reaches its first stage at least 0.66 ns after the last even-stage enable (0.92 ns in the short rings), and every ring locked to its fundamental mode within 2.4 to 5.6 ns of the enable, well inside the 75 ns that the ring runs before the counting window opens.
+
+### Frequencies
+
+Simulated in ngspice with the cells' CDL netlists and the GF180MCU device models (`nfet_05v0` / `pfet_05v0`). The inverter, N, R and D rings use the mean wiring capacitance per node of the final layout; the gated rings use the full extracted RC of pairs 4 and 8.
+
+| Ring | typical, 25 C, 3.3 V (MHz) | ss, 125 C, 3.0 V (MHz) | ff, -40 C, 3.6 V (MHz) |
+|---|---|---|---|
+| inverter pairs (A = 0 to 7) | 176 | 93 | 288 |
+| gated pairs, 35 stages (A = 8 to 15) | 123 to 134 | 62 to 69 | 208 to 223 |
+| gated pairs, 71 stages (A = 16 to 23) | 62 to 66 | 31.5 to 34 | 105 to 111 |
+| N (A = 48) | 141 | 73 | 235 |
+| R (A = 49) | 127 | 63 | 223 |
+| D (A = 50) | 116 | 60 | 198 |
+
+The two copies of a gated pair differ by up to 5 % because their wiring differs (r(0) removes it); k = f_short / f_long is between 1.9 and 2.1. Temperature and supply sensitivities of the inverter, N, R and D rings are in *Process and temperature*.
+
+**Ring-to-counter path.** Static timing analysis does not cover the asynchronous path from the rings to the first counter flip-flop, so it was simulated at transistor level on the final layout: for each of the 27 addresses, the cells that the logic routes the selected ring through (4 or 5 levels of the selection multiplexer), the first two counter stages and their loads, with the extracted RC of every net carrying the ring signal (min, nom or max SPEF), in the ff, fs and sf corners at -40 C and 3.6 V, typical, and ss at 125 C and 3.0 V. All 135 cases count every edge. The shortest high or low phase at the flip-flop clock pin is 1.67 ns (ff), against a minimum pulse width of 0.69 to 0.81 ns at typical, and the duty cycle stays between 47 and 54 %.
 
 ### Measurement
 
-1. Set the address and `WIN` (`ui[5:4]`), then raise `START` (`ui[0]`). The address and `WIN` are latched, the counter is cleared for two clock cycles, and the selected ring is enabled for exactly 2^(8+2*WIN) clock cycles: 256, 1024, 4096 or 16384.
-2. During the window only the selected ring is enabled (stressed rings may also be running). Its rising edges are counted by a 16-bit ripple counter: bit 0 toggles on the oscillator and every other bit on the falling edge of the previous one.
-3. After the window the ring stops, the controller waits 16 cycles for the ripple to settle, and `DONE` goes high. The count stays valid until the next `START`. `OVERFLOW` is set if the counter wrapped.
+1. Set the address and `WIN` (`ui[5:4]`), then raise `START` (`ui[0]`). The address and `WIN` are latched and the selected ring is started while the counter is cleared, three clock cycles (75 ns at 40 MHz) before the counting window opens, so that it has settled. The window lasts exactly 2^(8+2*WIN) clock cycles: 256, 1024, 4096 or 16384.
+2. During the window the rising edges of the selected ring (only that one; stressed rings may also be running) are counted by a 16-bit ripple counter: bit 0 toggles on the oscillator and every other bit on the falling edge of the previous one.
+3. The ring stops with the window, the controller waits 16 cycles for the ripple to settle, and `DONE` goes high. The count stays valid until the next `START`. `OVERFLOW` is set if the counter wrapped.
 
 The oscillator frequency is
 
     f_osc = N * f_clk / 2^(8 + 2*WIN)
 
-where N is the count. The design is timed for f_clk = 40 MHz in every corner (setup closes at ss, 125 C, 3.0 V), and any lower clock also works. At 40 MHz the windows are 6.4 us, 25.6 us, 102 us and 410 us.
+where N is the count. The design is timed for f_clk = 40 MHz in every corner (setup slack +3.8 ns at ss, 125 C, 3.0 V), and any lower clock also works. At 40 MHz the windows are 6.4 us, 25.6 us, 102 us and 410 us.
 
-- **WIN = 2 (102 us) is the default:** about 18,000 counts for an aging ring at room temperature and at most about 30,000 in the fast corner, so it never overflows. One count is 0.0055 % of the reading.
-- **WIN = 3 (410 us) overflows at room temperature** (about 73,000 counts). The counter wraps at most once below 320 MHz, and the fastest ring stays under 290 MHz, so the true count is N = count + 65,536 * OVERFLOW without ambiguity. One count is then about 0.0014 %.
+- **WIN = 2 (102 us):** about 18,000 counts for an inverter ring, 13,000 for a short gated ring and 6,600 for a long one at room temperature; never overflows.
+- **WIN = 3 (410 us):** about 73,000, 52,000 and 26,500 counts. The inverter rings (and N, R, D) overflow at room temperature; every ring stays below 320 MHz, so the true count is N = count + 65,536 * OVERFLOW without ambiguity.
 
 The gating of the window can add or drop one edge.
 
@@ -72,7 +98,7 @@ Each aging pair has its own stress bit. A command runs on the rising edge of `ST
 | 11 | stop stressing every pair |
 | 00 | no operation |
 
-Stressing a pair never touches the others, and stressed pairs stay stressed until a stop command or a reset. Commands are accepted while no measurement is running (`BUSY` low). `uio[6]` is high while any pair is stressed. `uio[7]` shows the stress state of the pair addressed by the last `START` or `STRESS` edge. A `WIN` = 00 command (no operation) just selects a pair, so the state of every pair can be read back by stepping through the addresses. Each stressed ring adds about 0.36 mW. With all 24 stressed, the block draws about 9 mW.
+Stressing a pair never touches the others, and stressed pairs stay stressed until a stop command or a reset. Addresses outside 0 to 23 are ignored. Commands are accepted while no measurement is running (`BUSY` low). `uio[6]` is high while any pair is stressed. `uio[7]` shows the stress state of the pair addressed by the last `START` or `STRESS` edge; a `WIN` = 00 command just selects a pair, so the state of every pair can be read back. Each stressed ring adds roughly 0.3 to 0.4 mW.
 
 ### Outputs
 
@@ -84,19 +110,31 @@ Stressing a pair never touches the others, and stressed pairs stay stressed unti
 
 ### What the pairs measure
 
-Within a pair the two copies are identical and sit side by side, so temperature, supply and process affect them alike. The quantity of interest is
+For every pair the quantity of interest is
 
     r(t) = ln(N_stressable / N_reference) - r(0)
 
-where r(0) is measured before the pair is first stressed and removes the static mismatch between the copies. Environmental changes cancel to first order. The remaining environmental sensitivity is the small TC difference caused by mismatch.
+measured with the same window, one copy right after the other. The clock and the window cancel exactly; temperature, supply and process cancel to first order; r(0), measured before the first stress, removes the static mismatch between the copies (sigma about 0.19 % for an inverter pair). In simulation, the residual temperature coefficient of r from mismatch is sigma = 1.3e-6 /C, negligible.
 
-Simulated sensitivity of a 34-stage aging ring (typical, layout capacitance): -0.27 % per 10 mV when every pMOS shifts (switching NBTI), -0.53 % when nMOS and pMOS shift together, and -0.14 % when only the pMOS of the stopped-ring pattern shift (half the stages). With WIN = 2 one reading resolves about 0.2 mV of shift; with WIN = 3, about 0.05 mV.
+**Inverter pair (A = 0 to 7).** A stopped inverter ring holds its nodes at 1, 0, 1, 0..., so half of its pMOS sit at V_GS = -3.3 V for as long as the chip is powered. r_I therefore compares AC stress on every stage of the running copy with DC stress on half the stages of the reference, plus HCI in the running copy:
 
-The reference copy is not unstressed. A stopped ring holds its nodes at 1, 0, 1, 0..., so half of its pMOS sit at V_GS = -3.3 V (DC NBTI stress) for as long as the chip is powered, and the cell library offers no power gating. r(t) therefore measures the *difference* between switching (AC) stress on every stage of the running copy and static (DC) stress on half the stages of the stopped copy, plus hot-carrier degradation in the running copy. It is a stressed versus reference comparison in the spirit of the *silicon odometer* [Kim 2007], with that caveat.
+    r_I = dV_DC * (0.014 - 0.027 * alpha) [% per mV] + H
 
-Pairs that are never stressed keep both copies under the same static stress, so their ratios should stay flat. They are the control of each experiment. With 24 pairs, one die supports many rounds, for example different stress durations or temperatures, a few pairs at a time. Repeated pairs under the same conditions give the spread of the aging itself.
+with alpha = dV_AC / dV_DC. For alpha near 0.5, as usually reported for AC NBTI, the BTI terms nearly cancel and r_I is dominated by HCI. This is the stressed-versus-reference comparison of the *silicon odometer* [Kim 2007], with that caveat.
 
-BTI partly recovers within microseconds to milliseconds once the stress is removed. Measure the stressable ring while its pair is still stressed, since it is running anyway, and the reference immediately after.
+**Gated pairs (A = 8 to 23).** Their references carry no BTI stress on the timing devices, so each r is an absolute AC degradation of the running copy. With the same devices, the same duty cycle and the same load per stage, BTI under AC stress is nearly independent of frequency while HCI is proportional to the number of transitions. With k = f_short / f_long (about 2, measured directly):
+
+    r_S = B + H          r_L = B + H / k
+    H = k / (k - 1) * (r_S - r_L)
+    B = (k * r_L - r_S) / (k - 1)
+
+B collects the AC NBTI of the signal pMOS, the AC PBTI of the signal nMOS and the DC PBTI of the enable nMOS (small in SiO2), weighted by the sensitivities above. Convert to an equivalent |V_TH| shift with -0.27 % per 10 mV (pMOS) or -0.23 % per 10 mV (nMOS).
+
+**Precision (estimated).** Counting adds about 0.01 mV equivalent after averaging 100 readings at WIN = 3. The dominant term is the spread of the aging itself between pairs, estimated at 3 to 10 % of the signal. For a total shift of about 5 mV, one set gives H and B with about 0.5 to 0.7 mV (1 sigma); averaging sets improves it.
+
+**Placement.** The placer does not keep the two copies of a pair together: in the final layout they are 22 to 277 um apart. Static gradients are removed by r(0). Dynamic gradients come from the self-heating and IR drop of the stressed rings: about 0.04 C and a few tenths of a mV on and next to a running ring, a step of about 0.2 to 0.5 mV equivalent when a stress starts or stops. Keep the set of stressed rings constant during an experiment, and take a fresh r(0+) within a second after any change.
+
+**Recovery.** BTI partly recovers once the stress is removed; HCI does not. Measure the stressable ring while its pair is still stressed, since it is running anyway, and the reference immediately after. After a gated pair is stopped, its running copy idles without BTI stress, so its recovery is clean.
 
 ### Process and temperature
 
@@ -125,19 +163,20 @@ Condition number of the temperature/supply matrix of each pair (scaled to 165 C 
 - **Resolution:** one count at `WIN` = 2 is worth at most 0.39 C and 2.9 mV with N + R (0.86 C and 6.1 mV with R + D). `WIN` = 3 with the overflow correction is four times finer.
 - **Mismatch:** 80-sample Monte Carlo of local mismatch at typical gives sigma(ln f) = 0.13 % (aging ring), 0.11 % (N), 0.17 % (R) and 0.23 % (D). The process skew then has sigma = 0.21 %, about 1/95 of the fs-to-sf separation, so one copy of N, R and D is enough to classify the corner. Without per-chip calibration, mismatch alone would look like sigma = 5.5 C with N + R, but it is static and the calibration above removes it, together with the larger corner error. Extra copies would only average the smaller of the two errors.
 - **Aging pairs:** the two copies of a pair differ by sigma = 0.19 % at time zero, equivalent to about 7 mV of AC NBTI. r(0) removes it.
-- **Harmonic mode:** a ring started from an arbitrary state can lock into a mode with three pulses circulating, at about three times its frequency. On the chip every ring starts from its stopped state, which gave the fundamental mode in all 320 simulated samples. A count about three times the expected one would point to that mode; measure again.
+- **Harmonic mode:** a ring started from an arbitrary state can lock into a mode with three pulses circulating, at about three times its frequency. The inverter, N, R and D rings always start from their alternating stopped state (fundamental mode in all 320 simulated Monte Carlo samples); the gated rings use the two-phase release described above. A count about three times the expected one would point to a harmonic; measure again.
 
 ## How to test
 
 You need the Tiny Tapeout demo board and TT Commander. Values below assume a 40 MHz project clock. Any known clock works: replace f_clk in the formula.
 
 1. Select this project in TT Commander, set the clock to 40 MHz and pulse reset. The display shows `0`, with the decimal point off.
-2. **Check the counter with the external clock.** Feed a known clock into `ui[7]`, for example from the RP2040 or a signal generator. Set A = 51 (`uio[2:0]` = 110, `ui[3:1]` = 011) and `WIN` = 0, then toggle `START` (`ui[0]`) from 0 to 1. The decimal point lights when the measurement is done. Read the count nibble by nibble with `uio[1:0]` and check that N = f_ext * 6.4 us. A = 60 must read 0.
-3. **Read a ring.** Set an address (for example A = 0, reference of pair 0), `WIN` = 2, and toggle `START`. Read the four nibbles (`uio[1:0]` = 3, 2, 1, 0, most significant first). The decimal point stays on when done. Compute f_osc = N * 40 MHz / 4096. Expect roughly 120 to 180 MHz at room temperature, about 12,000 to 18,500 counts. For finer readings use `WIN` = 3 and add 65,536 when `OVERFLOW` is set.
-4. **Raw reading.** Set `uio[2]` = 1. `uo_out` then shows the low byte (`uio[0]` = 0) or high byte (`uio[0]` = 1) as eight bits, which an RP2040 script can read directly.
-5. **Baseline.** Before any stress, measure all 48 aging rings (A = 0 to 47) with `WIN` = 2 (or 3 with the overflow correction) and record r(0) for every pair. The spread of the 48 frequencies is the local mismatch of an inverter ring.
-6. **Age a pair.** Address the pair (for example A = 6 for pair 3), set `WIN` = 01 and toggle `STRESS` (`ui[6]`) from 0 to 1. `uio[7]` goes high. Leave the board powered. Every few hours or days, measure the stressable ring (A = 7) and then the reference (A = 6) with the same `WIN` as the baseline, and log r(t). Stop with `WIN` = 10 on the same address, or stop all with `WIN` = 11. After the stress ends, keep measuring to see the recovery.
-7. **Temperature and process (optional).** With no pair stressed, record N for rings N, R and D, and for a reference ring, at several known temperatures (a hot plate or a heat gun with a thermocouple near the chip), and at two supply voltages if your setup can change them. Fit the sensitivity matrix of this chip from those points (see Process and temperature). Compare chips or boards for the process fingerprint.
+2. **Check the counter with the external clock.** Feed a known clock into `ui[7]`, for example from the RP2040 or a signal generator. Set A = 51 (`uio[2:0]` = 110, `ui[3:1]` = 011) and `WIN` = 0, then toggle `START` (`ui[0]`) from 0 to 1. The decimal point lights when the measurement is done. Read the count nibble by nibble with `uio[1:0]` and check that N = f_ext * 6.4 us. A = 30 and A = 60 must read 0.
+3. **Read a ring.** Set an address (for example A = 0, reference of pair 0), `WIN` = 2, and toggle `START`. Read the four nibbles (`uio[1:0]` = 3, 2, 1, 0, most significant first). Compute f_osc = N * 40 MHz / 4096 and compare with the frequency table. For finer readings use `WIN` = 3 and add 65,536 when `OVERFLOW` is set.
+4. **Raw reading.** Set `uio[2]` = 1. `uo_out` then shows the low byte (`uio[0]` = 0) or high byte (`uio[0]` = 1) as eight bits, which an RP2040 script can read directly; average several readings.
+5. **Baseline.** Before any stress, measure all 24 aging rings (A = 0 to 23) with the same `WIN` you will use later and record r(0) for every pair. Also measure k = f_short / f_long for each set from the stressable copies of its gated pairs.
+6. **Age a set.** Start the stress on the three pairs of the set, one command each (`WIN` = 01, `STRESS` from 0 to 1): for set 1, addresses 2, 10 and 18. `uio[7]` goes high after each. Within a second, measure each pair once more and use this as r(0+) (it removes the self-heating step). Leave the board powered. Every few hours or days, measure each stressable ring and then its reference, log r_I, r_S and r_L, and compute H and B. Keep the other pairs as they are during the experiment. Stop with `WIN` = 10 on each address, or `WIN` = 11 for all, and keep measuring to follow the recovery.
+7. **Repeat** with the other sets, for example at another temperature or for another duration. BTI accelerates with temperature, while classic long-channel HCI grows in the cold.
+8. **Temperature and process (optional).** With no pair stressed, record N for rings N, R and D, and for a reference ring, at several known temperatures (a hot plate or a heat gun with a thermocouple near the chip), and at two supply voltages if your setup can change them. Fit the sensitivity matrix of this chip from those points (see Process and temperature). Compare chips or boards for the process fingerprint.
 
 ## External hardware
 
