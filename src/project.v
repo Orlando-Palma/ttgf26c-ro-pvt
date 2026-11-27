@@ -408,7 +408,7 @@ endmodule
 // Gated NAND2 ring: every stage is a NAND2 (A1 = signal, top nMOS; A2 = enable, bottom nMOS).
 // en = 0 forces every node to 1: the signal pMOS idle at Vgs = 0 and are not BTI-stressed; only the
 // enable pMOS sit at Vgs = -VDD, and they are off (in parallel, unused) while the ring runs.
-// Release in two phases: even stages on en_a, odd stages on en_b (en delayed by a dlyc_1). With an
+// Release in two phases: even stages on en_a, odd stages on en_b (en_a delayed by a dlyc_1). With an
 // odd ring, releasing the even stages first leaves a single stage ready to switch, so the ring
 // starts with one wavefront (fundamental mode). Released all at once, it can lock into a harmonic.
 module opl_ro_gnand #(parameter N_STAGES = 35, parameter HALF_PS = 5000) (   // N_STAGES odd
@@ -418,7 +418,7 @@ module opl_ro_gnand #(parameter N_STAGES = 35, parameter HALF_PS = 5000) (   // 
   wire [N_STAGES-1:0] n;                // n[i] = input of stage i; stage i drives n[(i+1) % N_STAGES]
   wire en_a, en_d, en_b;
   (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4  u_bufa (.I(en),   .Z(en_a));
-  (* keep *) gf180mcu_fd_sc_mcu7t5v0__dlyc_1 u_dly  (.I(en),   .Z(en_d));
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__dlyc_1 u_dly  (.I(en_a), .Z(en_d));   // en keeps a single load
   (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4  u_bufb (.I(en_d), .Z(en_b));
   genvar i;
   generate
