@@ -115,7 +115,7 @@ jobs:
           pos = collections.defaultdict(list)
           for name, cell, x, y in re.findall(r'^\s*-\s+(\S+)\s+(\S+)\s+\+\s+(?:PLACED|FIXED)\s+\(\s*(\d+)\s+(\d+)\s*\)', dtxt, re.M):
               n = norm(name)
-              m = re.match(r'(g_pair\[\d+\]\.\w+\.u_ro_(?:ref|str))\.', n) or re.match(r'(u_ro_[nrd])\.', n)
+              m = re.match(r'(g_pair\[\d+\]\.(?:\w+\.)*u_ro_(?:ref|str))\.', n) or re.match(r'(u_ro_[nrd])\.', n)
               if m: pos[m.group(1)].append((int(x) / units, int(y) / units, cell))
           place = {k: {'n': len(v), 'cx': sum(a for a, b, c in v) / len(v), 'cy': sum(b for a, b, c in v) / len(v),
                        'x0': min(a for a, b, c in v), 'x1': max(a for a, b, c in v), 'y0': min(b for a, b, c in v),
@@ -127,6 +127,10 @@ jobs:
               for key in sorted(mj):
                   if any(t in key for t in ('utilization', 'instance__area', 'core__area', 'instance__count__stdcell', 'timing__setup__ws', 'timing__hold__ws', 'max_slew', 'max_cap')):
                       print('  METRIC', key, mj[key])
+          for rpt in sorted(glob.glob('logs/**/*stapostpnr*/max_ss_125C_3v00/*.rpt', recursive=True)):
+              t = open(rpt).read()
+              for mm in re.finditer(r'(max cap[^\n]*\n(?:.*\n){0,25})', t, re.I):
+                  print('  CAPRPT', os.path.basename(rpt)); print(mm.group(1)); break
           data = {'ff': ff, 'cone': cone, 'bnd': bnd, 'extra': extra, 'loads_q': loads[q], 'spef': spef,
                   'ginst': ginst, 'place': place}
           b = base64.b64encode(gzip.compress(json.dumps(data).encode(), 9)).decode()
