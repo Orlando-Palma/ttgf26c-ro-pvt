@@ -1,0 +1,30 @@
+# Temporary diagnostic: prints the post-PnR STA reports of a gds run into the job log.
+name: sta-report
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "gds workflow run id"
+        required: true
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: GDS_logs
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: logs
+      - name: Print reports
+        run: |
+          d=$(find logs -type d -name '*stapostpnr' | sort | tail -1)
+          echo "STA dir: $d"; ls $d; ls $d/nom_ss_125C_3v00
+          for f in summary.rpt; do echo "===== $f"; cat $d/$f 2>/dev/null; done
+          c=$d/nom_ss_125C_3v00
+          for f in $(ls $c); do echo "===== $c/$f ($(wc -l < $c/$f) lines)"; done
+          echo "===== max.rpt (setup paths)"; head -n 400 $c/max.rpt
+          echo "===== violator list"; cat $c/violator_list.rpt 2>/dev/null | head -n 120
+          t=$d/nom_tt_025C_3v30; echo "===== tt slew"; grep -i -A30 "max slew" $t/checks.rpt 2>/dev/null | head -n 60
