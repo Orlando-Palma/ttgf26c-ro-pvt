@@ -415,16 +415,31 @@ module opl_ro_gnand #(parameter N_STAGES = 35, parameter HALF_PS = 5000) (   // 
     input  wire en,
     output wire osc
 );
+  // Long rings split each enable phase over two chained buffers (each drives half of the stages,
+  // keeping every buffer under the flow's 0.2 pF max-capacitance limit); en keeps a single load.
+  localparam integer SPLIT = (N_STAGES > 40) ? 1 : 0;
+  localparam integer HALF  = N_STAGES / 2;
   wire [N_STAGES-1:0] n;                // n[i] = input of stage i; stage i drives n[(i+1) % N_STAGES]
-  wire en_a, en_d, en_b;
-  (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4  u_bufa (.I(en),   .Z(en_a));
-  (* keep *) gf180mcu_fd_sc_mcu7t5v0__dlyc_1 u_dly  (.I(en_a), .Z(en_d));   // en keeps a single load
-  (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4  u_bufb (.I(en_d), .Z(en_b));
+  wire en_a0, en_a1, en_d, en_b0, en_b1;
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4  u_bufa  (.I(en),    .Z(en_a0));
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__dlyc_1 u_dly   (.I(en_a0), .Z(en_d));    // en keeps a single load
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4  u_bufb  (.I(en_d),  .Z(en_b0));
+  generate
+    if (SPLIT) begin : g_split
+      (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4 u_bufa1 (.I(en_a0), .Z(en_a1));
+      (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4 u_bufb1 (.I(en_b0), .Z(en_b1));
+    end else begin : g_single
+      assign en_a1 = en_a0;
+      assign en_b1 = en_b0;
+    end
+  endgenerate
   genvar i;
   generate
     for (i = 0; i < N_STAGES; i = i + 1) begin : g_st
       (* keep *) gf180mcu_fd_sc_mcu7t5v0__nand2_1 u_st (
-          .A1(n[i]), .A2((i % 2 == 0) ? en_a : en_b), .ZN(n[(i + 1) % N_STAGES]));
+          .A1(n[i]),
+          .A2((i % 2 == 0) ? ((i < HALF) ? en_a0 : en_a1) : ((i < HALF) ? en_b0 : en_b1)),
+          .ZN(n[(i + 1) % N_STAGES]));
     end
   endgenerate
   // buffered tap (idles at 0, like the other rings)
