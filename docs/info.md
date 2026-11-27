@@ -100,10 +100,32 @@ BTI partly recovers within microseconds to milliseconds once the stress is remov
 
 ### Process and temperature
 
-The rings N, R and D load nMOS and pMOS differently. In simulation, ln f_R - ln f_N moves by -5.9 % in the fs corner and +7.4 % in sf, while the mean of ln f moves by about +/-30 % between ff and ss. Every cell type slows down with temperature and speeds up with supply in almost the same proportion, so separating temperature from supply is ill-conditioned with standard cells alone:
+The rings N, R and D load nMOS and pMOS differently. With the layout capacitances, the process skew p = ln f_R - ln f_N moves by -9.3 % in the fs corner and +10.2 % in sf (+2.7 % in ff, -2.2 % in ss), while the mean of ln f_N and ln f_R moves by +28 % in ff and -34 % in ss. Every cell type slows down with temperature and speeds up with supply in almost the same proportion, so separating temperature from supply is ill-conditioned with standard cells alone.
 
-- **Best pair:** with the layout capacitances, N and R give the best-conditioned pair at typical (condition number 33, against 64 for R and D and 2.1 for the resistor-biased ring of the analog notebook). After a per-chip supply trim, z = ln(f_N) - (S_V,N / S_V,R) ln(f_R) keeps a temperature coefficient of about -0.034 %/C, 13 % of a single ring's.
-- **Cost:** errors are amplified about 7 times, and a 0.1 C step needs about 30,000 counts (WIN = 3 with the overflow correction).
+Sensitivities simulated at every corner (25 C, 3.3 V, layout wiring capacitance):
+
+| Ring | TC (%/C), all corners | S_V (%/V), all corners |
+|---|---|---|
+| Aging (inv) | -0.219 to -0.224 | 25.7 to 36.0 |
+| N | -0.244 to -0.253 | 27.3 to 36.3 |
+| R | -0.254 to -0.259 | 32.6 to 42.7 |
+| D | -0.243 to -0.250 | 29.0 to 38.8 |
+
+Condition number of the temperature/supply matrix of each pair (scaled to 165 C and 0.66 V):
+
+| Pair | typical | ff | ss | fs | sf |
+|---|---|---|---|---|---|
+| N + R | 33 | 34 | 37 | 21 | 166 |
+| R + D | 64 | 74 | 71 | 68 | 84 |
+| N + D | 68 | 62 | 77 | 31 | 172 |
+| inv + N | 54 | 79 | 47 | 34 | 162 |
+
+- **Best pair:** N + R in four of the five corners. In sf it degrades to 166, while R + D stays between 64 and 84 everywhere. Since p identifies the corner of each chip, use N + R unless p reads clearly toward sf, and R + D in that case. After a per-chip supply trim, z = ln(f_N) - (S_V,N / S_V,R) ln(f_R) keeps a temperature coefficient of about -0.034 %/C at typical, 13 % of a single ring's.
+- **Calibrate each chip:** the sensitivity matrix shifts with the corner. Using the typical matrix on an sf chip, N + R reads a 25 C step as 19.8 C and a 100 mV supply step as -8 C of temperature. R + D is more robust (temperature gain -17 % to +3.5 %, cross-talk under 3 C per 100 mV), but not enough to skip calibration. Measure each chip at two temperatures and two supplies (three points minimum) and fit its own matrix.
+- **Resolution:** one count at `WIN` = 2 is worth at most 0.39 C and 2.9 mV with N + R (0.86 C and 6.1 mV with R + D). `WIN` = 3 with the overflow correction is four times finer.
+- **Mismatch:** 80-sample Monte Carlo of local mismatch at typical gives sigma(ln f) = 0.13 % (aging ring), 0.11 % (N), 0.17 % (R) and 0.23 % (D). The process skew then has sigma = 0.21 %, about 1/95 of the fs-to-sf separation, so one copy of N, R and D is enough to classify the corner. Without per-chip calibration, mismatch alone would look like sigma = 5.5 C with N + R, but it is static and the calibration above removes it, together with the larger corner error. Extra copies would only average the smaller of the two errors.
+- **Aging pairs:** the two copies of a pair differ by sigma = 0.19 % at time zero, equivalent to about 7 mV of AC NBTI. r(0) removes it.
+- **Harmonic mode:** a ring started from an arbitrary state can lock into a mode with three pulses circulating, at about three times its frequency. On the chip every ring starts from its stopped state, which gave the fundamental mode in all 320 simulated samples. A count about three times the expected one would point to that mode; measure again.
 
 ## How to test
 
@@ -115,7 +137,7 @@ You need the Tiny Tapeout demo board and TT Commander. Values below assume a 40 
 4. **Raw reading.** Set `uio[2]` = 1. `uo_out` then shows the low byte (`uio[0]` = 0) or high byte (`uio[0]` = 1) as eight bits, which an RP2040 script can read directly.
 5. **Baseline.** Before any stress, measure all 48 aging rings (A = 0 to 47) with `WIN` = 2 (or 3 with the overflow correction) and record r(0) for every pair. The spread of the 48 frequencies is the local mismatch of an inverter ring.
 6. **Age a pair.** Address the pair (for example A = 6 for pair 3), set `WIN` = 01 and toggle `STRESS` (`ui[6]`) from 0 to 1. `uio[7]` goes high. Leave the board powered. Every few hours or days, measure the stressable ring (A = 7) and then the reference (A = 6) with the same `WIN` as the baseline, and log r(t). Stop with `WIN` = 10 on the same address, or stop all with `WIN` = 11. After the stress ends, keep measuring to see the recovery.
-7. **Temperature and process (optional).** With no pair stressed, record N for rings N, R and D, and for a reference ring, at several known temperatures (a hot plate or a heat gun with a thermocouple near the chip). Compare chips or boards for the process fingerprint.
+7. **Temperature and process (optional).** With no pair stressed, record N for rings N, R and D, and for a reference ring, at several known temperatures (a hot plate or a heat gun with a thermocouple near the chip), and at two supply voltages if your setup can change them. Fit the sensitivity matrix of this chip from those points (see Process and temperature). Compare chips or boards for the process fingerprint.
 
 ## External hardware
 
