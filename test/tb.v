@@ -28,7 +28,7 @@ module tb ();
 `endif
 
   // Ring-oscillator PVT and aging monitor
-  tt_um_orlando_palma_ro_pvt user_project (
+  tt_um_wokwi_0 user_project (
 
       // Include power ports for the Gate Level test:
 `ifdef GL_TEST

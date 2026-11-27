@@ -8,6 +8,7 @@
 # there and the counter is tested through the external clock input instead.
 
 import cocotb
+import cocotb.utils
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, Timer
 
@@ -21,11 +22,28 @@ ADDR_N, ADDR_R, ADDR_D, ADDR_EXT = 48, 49, 50, 51
 OP_SET, OP_CLEAR, OP_CLEAR_ALL = 0b01, 0b10, 0b11
 
 
+# Simulation delays of the ring parts in src/cells.v (OPL_SIM_DELAYS), in ns
+T_NOT, T_NAND, T_XOR, T_BUF = 0.08, 0.1, 0.2, 0.8
+
+
 def ring_half_ns(addr):
-    """Half period of the ideal RTL model behind each address (see HALF_PS in src/project.v)."""
-    if addr < 2 * NPAIRS:
-        return (3000 + 100 * addr) / 1000
-    return {ADDR_N: 2.6, ADDR_R: 2.7, ADDR_D: 2.8}[addr]
+    """Half period of each ring with the simulation delays of src/cells.v."""
+    if addr < 8:                                   # NAND enable + 34 NOT
+        return T_NAND + 34 * T_NOT
+    if addr < 16:                                  # 35 gated NAND
+        return 35 * T_NAND
+    if addr < 24:                                  # 71 gated NAND
+        return 71 * T_NAND
+    return {ADDR_N: 27 * T_NAND, ADDR_R: T_NAND + 14 * T_XOR, ADDR_D: T_NAND + 6 * T_BUF}[addr]
+
+
+def tap_name(addr):
+    if addr < 24:
+        return f"ro_p{addr >> 1}{'s' if addr & 1 else 'r'}_tap"
+    return {ADDR_N: "ro_n_tap", ADDR_R: "ro_r_tap", ADDR_D: "ro_d_tap"}[addr]
+
+
+RING_ADDRS = list(range(24)) + [48, 49, 50]
 
 
 def expected_count(addr):
@@ -201,15 +219,32 @@ async def test_overflow_flag(dut):
 
 @cocotb.test()
 async def test_ring_multiplexer(dut):
-    """RTL only: every ring model (24 aging rings, N, R and D) gives its own count."""
+    """Every ring (24 aging rings, N, R and D) runs alone when addressed and gives its count."""
     if is_gate_level(dut):
         dut._log.info("gate-level netlist: rings are not enabled in simulation, test skipped")
         return
     inp = await reset(dut)
-    for addr in list(range(2 * NPAIRS)) + [ADDR_N, ADDR_R, ADDR_D]:
+    taps = {a: getattr(dut.user_project, tap_name(a)).out for a in RING_ADDRS}
+    for addr in RING_ADDRS:
+        toggled = set()
+        stop = [False]
+
+        async def watch():
+            last = {a: int(h.value) for a, h in taps.items()}
+            while not stop[0]:
+                await Timer(1, unit="ns")
+                for a, h in taps.items():
+                    v = int(h.value)
+                    if v != last[a]:
+                        toggled.add(a)
+                        last[a] = v
+        w = cocotb.start_soon(watch())
         count, ovf = await measure(dut, inp, addr, 0)
+        stop[0] = True
+        await w
         exp = expected_count(addr)
-        dut._log.info(f"address {addr}: count {count} (model {exp:.1f})")
+        dut._log.info(f"address {addr}: count {count} (model {exp:.1f}), rings that ran: {sorted(toggled)}")
+        assert toggled == {addr}, f"address {addr} ran rings {sorted(toggled)}"
         assert abs(count - exp) <= 2 and ovf == 0
     # longer window scales the count by 4
     count, _ = await measure(dut, inp, 0, 1)
@@ -255,3 +290,26 @@ async def test_independent_stress(dut):
     assert await stressed_pairs() == {0, 10, 11}
     await stress_cmd(dut, inp, 0, OP_CLEAR_ALL)
     assert await stressed_pairs() == set()
+
+
+@cocotb.test()
+async def test_two_phase_release(dut):
+    """The odd stages of a gated ring are released one clock cycle after the even stages."""
+    if is_gate_level(dut):
+        return
+    inp = await reset(dut)
+    up = dut.user_project
+    for addr, pre in ((8, "ro_p4r"), (19, "ro_p9s")):
+        ea, eb = getattr(up, f"{pre}_ae").out, getattr(up, f"{pre}_be").out   # entry inverters
+        t = {}
+
+        async def edge(name, h):
+            while int(h.value) != 0:          # inverted enable: falls when the phase is released
+                await Timer(100, unit="ps")
+            t[name] = cocotb.utils.get_sim_time("ns")
+        ca, cb = cocotb.start_soon(edge("a", ea)), cocotb.start_soon(edge("b", eb))
+        await measure(dut, inp, addr, 0)
+        await ca
+        await cb
+        dut._log.info(f"{pre}: phase A at {t['a']:.1f} ns, phase B at {t['b']:.1f} ns")
+        assert abs((t["b"] - t["a"]) - CLK_NS) < 1.0
