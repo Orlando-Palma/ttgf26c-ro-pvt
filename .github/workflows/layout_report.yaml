@@ -91,4 +91,7 @@ jobs:
       - name: Render (base64)
         run: |
           ls -la render
-          f=$(ls render/*.png | head -1); echo "PNG $f"; echo "B64BEGIN"; base64 -w 120 "$f"; echo "B64END"
+          f=$(ls render/*.png | head -1); echo "PNG $f"
+          pip install -q pillow
+          python3 -c "from PIL import Image; im=Image.open('$f').convert('RGB'); im.thumbnail((1800,1800)); im.save('small.jpg', quality=82); print('small', im.size)"
+          echo "B64BEGIN"; base64 -w 100 small.jpg | awk '{printf "L%05d:%s\n", NR, $0}'; echo "B64END"
