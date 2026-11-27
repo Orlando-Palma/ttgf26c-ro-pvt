@@ -54,7 +54,7 @@ The oscillator frequency is
 
     f_osc = N * f_clk / 2^(8 + 2*WIN)
 
-where N is the count. At f_clk = 50 MHz the windows are 5.12 us, 20.5 us, 81.9 us and 328 us. The largest window still fits 182 MHz without overflow. One count is 1/N of the reading, so WIN = 3 (about 32,000 counts at 100 MHz) resolves 0.003 %, roughly 0.014 C for a single ring. The gating of the window can add or drop one edge.
+where N is the count. The design is timed for f_clk = 40 MHz in every corner (setup closes at ss, 125 C, 3.0 V), and any lower clock also works. At 40 MHz the windows are 6.4 us, 25.6 us, 102 us and 410 us. With WIN = 3 the counter overflows above 160 MHz, which only the fast corner reaches (ff, -40 C, 3.6 V, up to 182 MHz): use WIN = 2 there, or watch `OVERFLOW`. One count is 1/N of the reading, so WIN = 3 (about 41,000 counts at 100 MHz) resolves 0.0024 %, roughly 0.011 C for a single ring. The gating of the window can add or drop one edge.
 
 ### Stress commands
 
@@ -100,11 +100,11 @@ The rings N, R and D load nMOS and pMOS differently. In simulation, ln f_R - ln 
 
 ## How to test
 
-You need the Tiny Tapeout demo board and TT Commander. Values below assume a 50 MHz project clock. Any known clock works: replace f_clk in the formula.
+You need the Tiny Tapeout demo board and TT Commander. Values below assume a 40 MHz project clock. Any known clock works: replace f_clk in the formula.
 
-1. Select this project in TT Commander, set the clock to 50 MHz and pulse reset. The display shows `0`, with the decimal point off.
-2. **Check the counter with the external clock.** Feed a known clock into `ui[7]`, for example from the RP2040 or a signal generator. Set A = 51 (`uio[2:0]` = 110, `ui[3:1]` = 011) and `WIN` = 0, then toggle `START` (`ui[0]`) from 0 to 1. The decimal point lights when the measurement is done. Read the count nibble by nibble with `uio[1:0]` and check that N = f_ext * 5.12 us. A = 60 must read 0.
-3. **Read a ring.** Set an address (for example A = 0, reference of pair 0), `WIN` = 3, and toggle `START`. Read the four nibbles (`uio[1:0]` = 3, 2, 1, 0, most significant first). The decimal point stays on when done. Compute f_osc = N * 50 MHz / 16384. Expect roughly 80 to 110 MHz at room temperature, about 26,000 to 36,000 counts.
+1. Select this project in TT Commander, set the clock to 40 MHz and pulse reset. The display shows `0`, with the decimal point off.
+2. **Check the counter with the external clock.** Feed a known clock into `ui[7]`, for example from the RP2040 or a signal generator. Set A = 51 (`uio[2:0]` = 110, `ui[3:1]` = 011) and `WIN` = 0, then toggle `START` (`ui[0]`) from 0 to 1. The decimal point lights when the measurement is done. Read the count nibble by nibble with `uio[1:0]` and check that N = f_ext * 6.4 us. A = 60 must read 0.
+3. **Read a ring.** Set an address (for example A = 0, reference of pair 0), `WIN` = 3, and toggle `START`. Read the four nibbles (`uio[1:0]` = 3, 2, 1, 0, most significant first). The decimal point stays on when done. Compute f_osc = N * 40 MHz / 16384. Expect roughly 80 to 110 MHz at room temperature, about 33,000 to 45,000 counts.
 4. **Raw reading.** Set `uio[2]` = 1. `uo_out` then shows the low byte (`uio[0]` = 0) or high byte (`uio[0]` = 1) as eight bits, which an RP2040 script can read directly.
 5. **Baseline.** Before any stress, measure all 48 aging rings (A = 0 to 47) with `WIN` = 3 and record r(0) for every pair.
 6. **Age a pair.** Address the pair (for example A = 6 for pair 3), set `WIN` = 01 and toggle `STRESS` (`ui[6]`) from 0 to 1. `uio[7]` goes high. Leave the board powered. Every few hours or days, measure the stressable ring (A = 7) and then the reference (A = 6) with `WIN` = 3, and log r(t). Stop with `WIN` = 10 on the same address, or stop all with `WIN` = 11. After the stress ends, keep measuring to see the recovery.

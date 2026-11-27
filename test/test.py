@@ -11,7 +11,7 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, Timer
 
-CLK_NS = 20                      # 50 MHz, as in src/config.json
+CLK_NS = 25                      # 40 MHz, as in src/config.json
 WINDOW_NS = 256 * CLK_NS         # WIN = 0
 SEG = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07,
        0x7F, 0x6F, 0x77, 0x7C, 0x39, 0x5E, 0x79, 0x71]
@@ -185,7 +185,7 @@ async def test_empty_addresses_stay_zero(dut):
 
 @cocotb.test()
 async def test_overflow_flag(dut):
-    """External clock at 250 MHz over 16384 cycles: 81920 edges wrap to 16384 and set the flag."""
+    """External clock at 250 MHz over 16384 cycles of 25 ns: 102400 edges wrap to 36864 and set the flag."""
     inp = await reset(dut)
     stop = [False]
     cocotb.start_soon(ext_clock(inp, 2, stop))
@@ -193,7 +193,7 @@ async def test_overflow_flag(dut):
     stop[0] = True
     dut._log.info(f"count {count}, overflow {ovf}")
     assert ovf == 1
-    assert abs(count - (81920 - 65536)) <= 1
+    assert abs(count - (102400 - 65536)) <= 1
     # a new measurement clears the counter and the flag
     count, ovf = await measure(dut, inp, 60, 0)
     assert count == 0 and ovf == 0
