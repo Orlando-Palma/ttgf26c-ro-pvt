@@ -31,7 +31,9 @@ jobs:
           fin = sorted(glob.glob('logs/**/final', recursive=True))
           print('FINAL dirs:', fin)
           f = fin[-1]
-          for d in sorted(os.listdir(f)): print('  ', d, os.listdir(os.path.join(f, d))[:6])
+          for d in sorted(os.listdir(f)):
+              q = os.path.join(f, d)
+              print('  ', d, os.listdir(q)[:6] if os.path.isdir(q) else '(file)')
           # ---- netlist: cells per ring group
           nl = glob.glob(f + '/nl/*.nl.v')[0]
           txt = open(nl).read()
