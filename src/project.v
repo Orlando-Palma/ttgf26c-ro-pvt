@@ -22,7 +22,9 @@
  *   10: stop stressing pair P
  *   11: stop stressing every pair
  *   00: no operation
- * Each pair has its own stress bit, so stressing one pair never touches the others.
+ * Each pair has its own stress bit, so stressing one pair never touches the others. Commands are
+ * accepted while no measurement is running (BUSY low). uio_out[7] shows the stress state of the
+ * pair addressed by the last START or STRESS edge (a WIN = 00 command just selects a pair).
  *
  * Under LibreLane (which defines __librelane__ for lint and synthesis) and Yosys the rings are
  * explicit standard-cell instances. In plain RTL simulation they are replaced by ideal behavioural
@@ -50,8 +52,11 @@ module tt_um_orlando_palma_ro_pvt (
   wire [1:0] win_in    = ui_in[5:4];              // window = 2^(8+2*win) cycles / stress opcode
   wire       stress_in = ui_in[6];                // rising edge executes a stress command
   wire       ext_in    = ui_in[7];                // external clock (A = 51)
-  wire [1:0] nib_sel   = uio_in[1:0];             // nibble on the display / byte in raw mode
-  wire       raw_mode  = uio_in[2];               // 1: uo_out shows a raw count byte
+
+  // display controls, registered so that no input-to-output path crosses the readout logic
+  reg  [2:0] disp_q;                              // {raw_mode, nib_sel}
+  wire [1:0] nib_sel   = disp_q[1:0];             // nibble on the display / byte in raw mode
+  wire       raw_mode  = disp_q[2];               // 1: uo_out shows a raw count byte
 
   // ------------------------------------------------------------------ control (clk domain)
   localparam [1:0] S_IDLE = 2'd0, S_CLR = 2'd1, S_RUN = 2'd2, S_STOP = 2'd3;
@@ -65,8 +70,11 @@ module tt_um_orlando_palma_ro_pvt (
   reg         done;
   reg  [13:0] wcnt;                     // window / sequencing counter
   reg  [13:0] wlast;
+  reg  [2:0]  stress_sync;              // [1:0] synchronizer, [2] previous value
+  reg         cmd_pend;                 // a stress command was latched into sel / win
 
-  wire start_rise = start_sync[1] & ~start_sync[2];
+  wire start_rise  = start_sync[1] & ~start_sync[2];
+  wire stress_rise = stress_sync[1] & ~stress_sync[2];
 
   always @(*) begin
     case (win)
@@ -87,8 +95,14 @@ module tt_um_orlando_palma_ro_pvt (
       clr_n      <= 1'b0;
       done       <= 1'b0;
       wcnt       <= 14'd0;
+      stress_sync <= 3'b000;
+      cmd_pend   <= 1'b0;
+      disp_q     <= 3'b000;
     end else begin
-      start_sync <= {start_sync[1:0], start_in};
+      start_sync  <= {start_sync[1:0], start_in};
+      stress_sync <= {stress_sync[1:0], stress_in};
+      disp_q      <= uio_in[2:0];
+      cmd_pend    <= 1'b0;
       case (state)
         S_IDLE: begin
           if (start_rise) begin
@@ -98,6 +112,10 @@ module tt_um_orlando_palma_ro_pvt (
             clr_n <= 1'b0;              // clear the counter
             wcnt  <= 14'd0;
             state <= S_CLR;
+          end else if (stress_rise) begin
+            sel      <= addr_in;        // the command runs on the next cycle from registers
+            win      <= win_in;
+            cmd_pend <= 1'b1;
           end
         end
         S_CLR: begin                    // 2 cycles of clear, 1 cycle of recovery
@@ -132,31 +150,25 @@ module tt_um_orlando_palma_ro_pvt (
   wire busy = (state != S_IDLE);
 
   // ------------------------------------------------------------------ stress commands
-  reg  [2:0]        stress_sync;        // [1:0] synchronizer, [2] previous value
   reg  [NPAIRS-1:0] stress;             // one bit per aging pair
-  wire              stress_rise = stress_sync[1] & ~stress_sync[2];
-  wire [4:0]        pair_in     = addr_in[5:1];
-  wire              pair_ok     = (pair_in < 5'd24);   // NPAIRS
+  wire [4:0]        pair_sel = sel[5:1];
+  wire              pair_ok  = (pair_sel < 5'd24);   // NPAIRS
 
   always @(posedge clk) begin
     if (!rst_n) begin
-      stress_sync <= 3'b000;
-      stress      <= {NPAIRS{1'b0}};
-    end else begin
-      stress_sync <= {stress_sync[1:0], stress_in};
-      if (stress_rise) begin
-        case (win_in)
-          2'b01:   if (pair_ok) stress[pair_in] <= 1'b1;
-          2'b10:   if (pair_ok) stress[pair_in] <= 1'b0;
-          2'b11:   stress          <= {NPAIRS{1'b0}};
-          default: ;
-        endcase
-      end
+      stress <= {NPAIRS{1'b0}};
+    end else if (cmd_pend) begin
+      case (win)
+        2'b01:   if (pair_ok) stress[pair_sel] <= 1'b1;
+        2'b10:   if (pair_ok) stress[pair_sel] <= 1'b0;
+        2'b11:   stress <= {NPAIRS{1'b0}};
+        default: ;
+      endcase
     end
   end
 
   wire any_stress  = |stress;
-  wire addr_stress = pair_ok & stress[pair_in];   // state of the pair addressed by the pins now
+  wire addr_stress = pair_ok & stress[pair_sel];   // pair addressed by the last START / STRESS
 
   // ------------------------------------------------------------------ oscillators
   wire sel_n = (sel == 6'd48);

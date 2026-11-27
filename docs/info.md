@@ -67,7 +67,7 @@ Each aging pair has its own stress bit. A command runs on the rising edge of `ST
 | 11 | stop stressing every pair |
 | 00 | no operation |
 
-Stressing a pair never touches the others, and stressed pairs stay stressed until a stop command or a reset. `uio[6]` is high while any pair is stressed. `uio[7]` shows the stress state of the pair currently addressed by the pins, so the state of every pair can be read back by stepping through the addresses. Each stressed ring adds about 0.36 mW. With all 24 stressed, the block draws about 9 mW.
+Stressing a pair never touches the others, and stressed pairs stay stressed until a stop command or a reset. Commands are accepted while no measurement is running (`BUSY` low). `uio[6]` is high while any pair is stressed. `uio[7]` shows the stress state of the pair addressed by the last `START` or `STRESS` edge. A `WIN` = 00 command (no operation) just selects a pair, so the state of every pair can be read back by stepping through the addresses. Each stressed ring adds about 0.36 mW. With all 24 stressed, the block draws about 9 mW.
 
 ### Outputs
 
@@ -75,7 +75,7 @@ Stressing a pair never touches the others, and stressed pairs stay stressed unti
 - Raw mode (`uio[2]` = 1): `uo_out` is the count's low byte (`uio[0]` = 0) or high byte (`uio[0]` = 1), for reading with the RP2040.
 - `uio[3]` DONE, `uio[4]` BUSY, `uio[5]` OVERFLOW, `uio[6]` any pair stressed, `uio[7]` addressed pair stressed.
 
-`uio[2:0]` are the high address bits when `START` or `STRESS` rises, and the display controls afterwards.
+`uio[2:0]` are the high address bits when `START` or `STRESS` rises, and the display controls afterwards. The display controls are registered, so the display follows them one clock cycle later.
 
 ### What the pairs measure
 
@@ -107,7 +107,7 @@ You need the Tiny Tapeout demo board and TT Commander. Values below assume a 50 
 3. **Read a ring.** Set an address (for example A = 0, reference of pair 0), `WIN` = 3, and toggle `START`. Read the four nibbles (`uio[1:0]` = 3, 2, 1, 0, most significant first). The decimal point stays on when done. Compute f_osc = N * 50 MHz / 16384. Expect roughly 80 to 110 MHz at room temperature, about 26,000 to 36,000 counts.
 4. **Raw reading.** Set `uio[2]` = 1. `uo_out` then shows the low byte (`uio[0]` = 0) or high byte (`uio[0]` = 1) as eight bits, which an RP2040 script can read directly.
 5. **Baseline.** Before any stress, measure all 48 aging rings (A = 0 to 47) with `WIN` = 3 and record r(0) for every pair.
-6. **Age a pair.** Address the pair (for example A = 6 for pair 3), set `WIN` = 01 and toggle `STRESS` (`ui[6]`) from 0 to 1. `uio[7]` goes high while that pair is addressed. Leave the board powered. Every few hours or days, measure the stressable ring (A = 7) and then the reference (A = 6) with `WIN` = 3, and log r(t). Stop with `WIN` = 10 on the same address, or stop all with `WIN` = 11. After the stress ends, keep measuring to see the recovery.
+6. **Age a pair.** Address the pair (for example A = 6 for pair 3), set `WIN` = 01 and toggle `STRESS` (`ui[6]`) from 0 to 1. `uio[7]` goes high. Leave the board powered. Every few hours or days, measure the stressable ring (A = 7) and then the reference (A = 6) with `WIN` = 3, and log r(t). Stop with `WIN` = 10 on the same address, or stop all with `WIN` = 11. After the stress ends, keep measuring to see the recovery.
 7. **Temperature and process (optional).** Record N for rings N, R and D, and for a reference ring, at several known temperatures (a hot plate or a heat gun with a thermocouple near the chip). Compare chips or boards for the process fingerprint.
 
 ## External hardware

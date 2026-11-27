@@ -109,14 +109,15 @@ async def measure(dut, inp, addr, win, timeout_cycles=20000):
 
 
 async def read_count(dut, inp):
+    # the display controls are registered: allow two clock cycles after each change
     inp.set_uio(0b100)                      # raw mode, low byte
-    await ClockCycles(dut.clk, 1)
+    await ClockCycles(dut.clk, 2)
     lo = dut.uo_out.value.to_unsigned()
     inp.set_uio(0b101)                      # raw mode, high byte
-    await ClockCycles(dut.clk, 1)
+    await ClockCycles(dut.clk, 2)
     hi = dut.uo_out.value.to_unsigned()
     inp.set_uio(0b000)
-    await ClockCycles(dut.clk, 1)
+    await ClockCycles(dut.clk, 2)
     return (hi << 8) | lo, (uio(dut) >> 5) & 1
 
 
@@ -130,9 +131,9 @@ async def stress_cmd(dut, inp, addr, op):
 
 
 async def stress_state(dut, inp, pair):
-    """(any pair stressed, addressed pair stressed) from uio_out[6] and uio_out[7]."""
-    inp.set_addr(2 * pair)
-    await ClockCycles(dut.clk, 1)
+    """(any pair stressed, addressed pair stressed) from uio_out[6] and uio_out[7].
+    A no-op stress command (WIN = 00) selects the pair whose state uio_out[7] shows."""
+    await stress_cmd(dut, inp, 2 * pair, 0b00)
     v = uio(dut)
     return (v >> 6) & 1, (v >> 7) & 1
 
@@ -162,7 +163,7 @@ async def test_external_clock_count(dut):
         # done is shown on the decimal point; the display shows the selected nibble
         for k in range(4):
             inp.set_uio(k)
-            await ClockCycles(dut.clk, 1)
+            await ClockCycles(dut.clk, 2)
             assert dut.uo_out.value.to_unsigned() == 0x80 | SEG[(count >> (4 * k)) & 0xF]
         inp.set_uio(0)
     stop[0] = True

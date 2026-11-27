@@ -27,4 +27,4 @@ jobs:
           for f in $(ls $c); do echo "===== $c/$f ($(wc -l < $c/$f) lines)"; done
           echo "===== max.rpt (setup paths)"; head -n 400 $c/max.rpt
           echo "===== violator list"; cat $c/violator_list.rpt 2>/dev/null | head -n 120
-          t=$d/nom_tt_025C_3v30; echo "===== tt slew"; grep -i -A30 "max slew" $t/checks.rpt 2>/dev/null | head -n 60
+          for k in nom_ss_125C_3v00 nom_tt_025C_3v30; do echo "===== $k slew/cap"; grep -n -i -B2 -A40 "slew\|max cap" $d/$k/checks.rpt | head -n 150; done
