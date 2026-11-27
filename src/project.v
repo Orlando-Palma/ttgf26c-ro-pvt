@@ -425,7 +425,7 @@ module opl_ro_gnand #(parameter N_STAGES = 35, parameter HALF_PS = 5000) (   // 
   (* keep *) gf180mcu_fd_sc_mcu7t5v0__dlyc_1 u_dly   (.I(en_a0), .Z(en_d));    // en keeps a single load
   (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4  u_bufb  (.I(en_d),  .Z(en_b0));
   generate
-    if (SPLIT) begin : g_split
+    if (SPLIT != 0) begin : g_split
       (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4 u_bufa1 (.I(en_a0), .Z(en_a1));
       (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4 u_bufb1 (.I(en_b0), .Z(en_b1));
     end else begin : g_single
