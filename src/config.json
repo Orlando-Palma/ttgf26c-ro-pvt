@@ -36,6 +36,9 @@
   "//": "Ring oscillators: keep the resizer away from the standard-cell rings (instances u_ro_*),",
   "//": "so that their cells and nets stay exactly as written in src/project.v.",
   "RSZ_DONT_TOUCH_RX": "u_ro_",
+  "//": "Never let synthesis or the resizer pick the slow dly* delay cells as buffers (3.6 ns each",
+  "//": "at ss_125C). The dlyb_1 cells of ring u_ro_d are explicit instances and are kept.",
+  "EXTRA_EXCLUDED_CELLS": ["gf180mcu_fd_sc_mcu7t5v0__dly*"],
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
   "//": "!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!",
