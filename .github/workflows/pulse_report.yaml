@@ -39,13 +39,20 @@ jobs:
               for p, n in pins.items():
                   if not n: continue
                   (drv.__setitem__(n, name) if p in OUT else loads[n].append((name, p)))
-          cn = sorted(n for n in drv if 'cnt' in n and '[0]' in n)
-          print('cnt nets', cn[:20])
-          for n in cn[:20]: print('   ', n, '<-', drv[n], inst[drv[n]][0], inst[drv[n]][1])
-          ffs = [d for n, d in drv.items() if re.fullmatch(r'\\?cnt\[0\]', n) and inst[d][0].startswith('dff')]
-          if not ffs:
-              ffs = [d for n, d in drv.items() if n.replace('\\', '').startswith('cnt[0]') and inst[d][0].startswith('dff')]
-          print('ff candidates', ffs, [inst[d] for d in ffs])
+          taps = [n for n, (c, p) in inst.items() if 'u_tap' in n]
+          print('taps', len(taps))
+          hit = collections.Counter(); todo = [inst[t][1]['ZN'] for t in taps]; seen0 = set()
+          while todo:
+              n = todo.pop()
+              if n in seen0: continue
+              seen0.add(n)
+              for l, p in loads[n]:
+                  c = inst[l][0]
+                  if c.startswith(('dff', 'latq', 'sdff', 'icg')): hit[(l, p, c)] += 1; continue
+                  for pp, m in inst[l][1].items():
+                      if pp in OUT and m: todo.append(m)
+          print('sequential cells reached from the taps', hit)
+          ffs = [l for (l, p, c) in hit if p in ('CLK', 'CLKN') and c.startswith('dffrnq')]
           ff = ffs[0]
           ck = inst[ff][1]['CLK']
           cone, bnd, todo, seen = {}, {}, [ck], set()
