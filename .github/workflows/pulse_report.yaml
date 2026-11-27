@@ -34,6 +34,7 @@ jobs:
               inst[name] = (cell, {p: n.strip() for p, n in re.findall(r'\.(\w+)\(\s*([^()]*?)\s*\)', pins)})
           print('instances', len(inst))
           OUT = {'Z', 'ZN', 'Q'}
+          norm = lambda t: t.replace('\\', '').strip()
           drv = {}; loads = collections.defaultdict(list)
           for name, (cell, pins) in inst.items():
               for p, n in pins.items():
@@ -92,7 +93,42 @@ jobs:
                       sec[nn] = re.sub(r'\*\d+', lambda t: nm.get(t.group(0), t.group(0)), m.group(0))
               spef[os.path.basename(os.path.dirname(path)) + '/' + os.path.basename(path)] = {'head': head[-600:], 'nets': sec}
               print(' ', path, 'sections', len(sec))
-          data = {'ff': ff, 'cone': cone, 'bnd': bnd, 'extra': extra, 'loads_q': loads[q], 'spef': spef}
+          # gated rings: every instance and net of pairs 4 (35 stages) and 8 (71 stages), reference and stressable
+          pre = ('g_pair[4].', 'g_pair[8].')
+          ginst = {k: v for k, v in inst.items() if norm(k).startswith(pre)}
+          gnets = {m for k, (c, p) in ginst.items() for m in p.values() if m}
+          print('gated instances', len(ginst), 'nets', len(gnets))
+          for path in sp:
+              s = open(path).read()
+              nm = {k: v for k, v in re.findall(r'^(\*\d+)\s+(\S+)$', s.split('*PORTS')[0].split('*NAME_MAP')[-1], re.M)}
+              want = {norm(x) for x in gnets}
+              sec = {}
+              for m in re.finditer(r'^\*D_NET\s+(\S+)\s+\S+.*?^\*END', s, re.M | re.S):
+                  nn = norm(nm.get(m.group(1), m.group(1)))
+                  if nn in want:
+                      sec[nn] = re.sub(r'\*\d+', lambda t: nm.get(t.group(0), t.group(0)), m.group(0))
+              spef[os.path.basename(os.path.dirname(path)) + '/' + os.path.basename(path)]['nets'].update(sec)
+          # placement: centroid and extent of every ring
+          dfile = glob.glob(f + '/def/*.def')[0]
+          dtxt = open(dfile).read()
+          units = int(re.search(r'UNITS DISTANCE MICRONS (\d+)', dtxt).group(1))
+          pos = collections.defaultdict(list)
+          for name, cell, x, y in re.findall(r'^\s*-\s+(\S+)\s+(\S+)\s+\+\s+(?:PLACED|FIXED)\s+\(\s*(\d+)\s+(\d+)\s*\)', dtxt, re.M):
+              n = norm(name)
+              m = re.match(r'(g_pair\[\d+\]\.\w+\.u_ro_(?:ref|str))\.', n) or re.match(r'(u_ro_[nrd])\.', n)
+              if m: pos[m.group(1)].append((int(x) / units, int(y) / units, cell))
+          place = {k: {'n': len(v), 'cx': sum(a for a, b, c in v) / len(v), 'cy': sum(b for a, b, c in v) / len(v),
+                       'x0': min(a for a, b, c in v), 'x1': max(a for a, b, c in v), 'y0': min(b for a, b, c in v),
+                       'y1': max(b for a, b, c in v), 'cells': dict(collections.Counter(c.split('__')[1] for a, b, c in v))}
+                   for k, v in pos.items()}
+          for k in sorted(place): print('  RING', k, place[k])
+          for mtr in glob.glob(f + '/metrics.json'):
+              mj = json.load(open(mtr))
+              for key in sorted(mj):
+                  if any(t in key for t in ('utilization', 'instance__area', 'core__area', 'instance__count__stdcell', 'timing__setup__ws', 'timing__hold__ws', 'max_slew', 'max_cap')):
+                      print('  METRIC', key, mj[key])
+          data = {'ff': ff, 'cone': cone, 'bnd': bnd, 'extra': extra, 'loads_q': loads[q], 'spef': spef,
+                  'ginst': ginst, 'place': place}
           b = base64.b64encode(gzip.compress(json.dumps(data).encode(), 9)).decode()
           print('SHA', hashlib.sha256(b.encode()).hexdigest(), 'LEN', len(b))
           for i in range(0, len(b), 100): print('L%05d %s' % (i // 100, b[i:i + 100]))
