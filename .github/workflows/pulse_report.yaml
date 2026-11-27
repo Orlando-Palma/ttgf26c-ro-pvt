@@ -39,9 +39,14 @@ jobs:
               for p, n in pins.items():
                   if not n: continue
                   (drv.__setitem__(n, name) if p in OUT else loads[n].append((name, p)))
-          ffs = [n for n, (c, p) in inst.items() if 'u_c0' in n]
-          print('u_c0 candidates', ffs)
-          ff = [n for n in ffs if inst[n][0].startswith('dff')][0]
+          cn = sorted(n for n in drv if 'cnt' in n and '[0]' in n)
+          print('cnt nets', cn[:20])
+          for n in cn[:20]: print('   ', n, '<-', drv[n], inst[drv[n]][0], inst[drv[n]][1])
+          ffs = [d for n, d in drv.items() if re.fullmatch(r'\\?cnt\[0\]', n) and inst[d][0].startswith('dff')]
+          if not ffs:
+              ffs = [d for n, d in drv.items() if n.replace('\\', '').startswith('cnt[0]') and inst[d][0].startswith('dff')]
+          print('ff candidates', ffs, [inst[d] for d in ffs])
+          ff = ffs[0]
           ck = inst[ff][1]['CLK']
           cone, bnd, todo, seen = {}, {}, [ck], set()
           while todo:
