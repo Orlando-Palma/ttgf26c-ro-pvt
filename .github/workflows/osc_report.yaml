@@ -1,0 +1,126 @@
+# Temporary diagnostic (removed after use): dumps the clock oscillator of a gds run (cells, the
+# path from its tap to the output divider, SPEF parasitics, placement) and the flow metrics into
+# the job log, for the transistor-level post-layout check.
+name: osc-report
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "gds workflow run id"
+        required: true
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: GDS_logs
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: logs
+      - name: Report
+        run: |
+          cat > s.py <<'PY'
+          import glob, re, os, json, gzip, base64, hashlib, collections
+          norm = lambda t: t.replace('\\', '').strip()
+          f = sorted(glob.glob('logs/**/final', recursive=True))[-1]
+          mj = json.load(open(f + '/metrics.json'))
+          for key in sorted(mj):
+              if any(t in key for t in ('utilization', 'instance__area', 'core__area', 'instance__count', 'timing__setup__ws', 'timing__hold__ws', 'max_slew_violation', 'max_cap_violation', 'max_fanout', 'antenna', 'route__drc', 'magic__drc', 'lvs')):
+                  print('METRIC', key, mj[key])
+          nl = glob.glob(f + '/nl/*.nl.v')[0]
+          txt = open(nl).read()
+          body = txt[txt.index(');', txt.index('module')) + 2:]
+          inst = {}
+          for m in re.finditer(r'^\s*(gf180mcu_fd_sc_mcu7t5v0__\w+)\s+(\\\S+\s|\S+)\s*\((.*?)\);', body, re.M | re.S):
+              inst[norm(m.group(2))] = (m.group(1).split('__')[1], {p: norm(n) for p, n in re.findall(r'\.(\w+)\(\s*([^()]*?)\s*\)', m.group(3))})
+          OUT = {'Z', 'ZN', 'Q'}
+          SEQ = ('dff', 'sdff', 'latq', 'icg')
+          drv = {}; loads = collections.defaultdict(list)
+          for name, (cell, pins) in inst.items():
+              for p, n in pins.items():
+                  if n: (drv.__setitem__(n, name) if p in OUT else loads[n].append((name, p)))
+          cnt = collections.Counter(c for c, p in inst.values())
+          print('instances', len(inst), 'flip-flops', sum(v for k, v in cnt.items() if k.startswith(SEQ)), {k: v for k, v in cnt.items() if k.startswith(SEQ)})
+          osc = {n: v for n, v in inst.items() if n.startswith('u_ro_osc')}
+          print('OSC cells', dict(collections.Counter(c for c, p in osc.values())))
+          for n in sorted(osc): print('OSCI', n, osc[n][0], osc[n][1])
+          bad = []
+          for n, (c, p) in osc.items():
+              if n.endswith('u_tap'): continue
+              for pin, net in p.items():
+                  if pin in OUT:
+                      others = [l for l, q in loads[net] if not l.startswith('u_ro_osc')]
+                      if others: bad.append((net, others[:3]))
+          print('ring nets with loads outside the oscillator (should be 0):', len(bad), bad[:5])
+          tap = [n for n in osc if n.endswith('u_tap')][0]
+          tapnet = osc[tap][1]['Z']
+          # path from the tap to the divider clock (buffers the resizer may have inserted)
+          path, todo, div = {}, [tapnet], None
+          seen = set()
+          while todo:
+              n = todo.pop()
+              if n in seen: continue
+              seen.add(n)
+              for l, p in loads[n]:
+                  c = inst[l][0]
+                  if c.startswith(SEQ): div = l; print('divider', l, c, 'pin', p); continue
+                  path[l] = inst[l]
+                  for pp, m in inst[l][1].items():
+                      if pp in OUT and m: todo.append(m)
+          print('tap -> divider path cells', {k: v[0] for k, v in path.items()})
+          dc, dp = inst[div]
+          extra = {div: inst[div]}
+          # D input cone of the divider (inverter of Q), and the first loads of Q (towards the pad)
+          dn = dp['D']; d = drv.get(dn)
+          if d: extra[d] = inst[d]
+          for l, p in loads[dp['Q']]: extra[l] = inst[l]
+          # enable: driver of the NAND enable pin and of the divider reset
+          en_nand = osc[[n for n in osc if n.endswith('u_en')][0]][1]['A2']
+          en_rn = dp.get('RN')
+          print('en net (NAND)', en_nand, 'driver', drv.get(en_nand), inst.get(drv.get(en_nand), ('',))[0], 'loads', loads[en_nand][:6])
+          print('reset net (divider)', en_rn, 'driver', drv.get(en_rn), inst.get(drv.get(en_rn), ('',))[0])
+          # output path from Q to the uio_out[6] port
+          q = dp['Q']; chain = []; n = q
+          for _ in range(8):
+              ls = loads[n]
+              chain.append((n, [(l, inst[l][0]) for l, p in ls]))
+              nxt = [inst[l][1][pp] for l, p in ls for pp in inst[l][1] if pp in OUT and inst[l][0].startswith(('buf', 'clkbuf'))]
+              if not nxt: break
+              n = nxt[0]
+          print('Q -> pad chain', chain)
+          nets = set()
+          for v in list(osc.values()) + list(path.values()) + list(extra.values()):
+              nets |= {m for k, m in v[1].items() if m}
+          nets |= {en_nand}
+          spef = {}
+          for sp in sorted(glob.glob(f + '/spef/**/*.spef', recursive=True)):
+              s = open(sp).read()
+              nm = {k: v for k, v in re.findall(r'^(\*\d+)\s+(\S+)$', s.split('*PORTS')[0].split('*NAME_MAP')[-1], re.M)}
+              want = {norm(x) for x in nets}; sec = {}
+              for m in re.finditer(r'^\*D_NET\s+(\S+)\s+\S+.*?^\*END', s, re.M | re.S):
+                  nn = norm(nm.get(m.group(1), m.group(1)))
+                  if nn in want: sec[nn] = re.sub(r'\*\d+', lambda t: nm.get(t.group(0), t.group(0)), m.group(0))
+              spef[os.path.basename(os.path.dirname(sp)) + '/' + os.path.basename(sp)] = {'nets': sec}
+              print('SPEF', sp, len(sec), 'of', len(want))
+          dtxt = open(glob.glob(f + '/def/*.def')[0]).read()
+          units = int(re.search(r'UNITS DISTANCE MICRONS (\d+)', dtxt).group(1))
+          pos = {}
+          for name, cell, x, y in re.findall(r'^\s*-\s+(\S+)\s+(\S+)\s+\+\s+(?:PLACED|FIXED)\s+\(\s*(\d+)\s+(\d+)\s*\)', dtxt, re.M):
+              pos[norm(name)] = (int(x) / units, int(y) / units)
+          po = [pos[n] for n in osc if n in pos]
+          print('OSC placement: n', len(po), 'x', min(a for a, b in po), max(a for a, b in po), 'y', min(b for a, b in po), max(b for a, b in po))
+          print('divider at', pos.get(div))
+          for rpt in sorted(glob.glob('logs/**/*stapostpnr*/max_ss_125C_3v00/*.rpt', recursive=True)):
+              t = open(rpt).read()
+              for mm in re.finditer(r'(max (cap|slew)[^\n]*\n(?:.*\n){0,30})', t, re.I):
+                  print('RPT', os.path.basename(rpt)); print(mm.group(1)); break
+          data = {'osc': osc, 'path': path, 'extra': extra, 'div': div, 'tapnet': tapnet, 'en': en_nand, 'rn': en_rn,
+                  'spef': spef, 'pos': {k: pos[k] for k in list(osc) + list(path) + list(extra) if k in pos}}
+          b = base64.b64encode(gzip.compress(json.dumps(data).encode(), 9)).decode()
+          print('SHA', hashlib.sha256(b.encode()).hexdigest(), 'LEN', len(b))
+          for i in range(0, len(b), 100): print('L%05d %s' % (i // 100, b[i:i + 100]))
+          PY
+          python3 s.py
