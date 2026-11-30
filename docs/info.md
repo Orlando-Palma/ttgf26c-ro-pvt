@@ -9,7 +9,7 @@ You can also include images in this folder and reference them in the markdown. E
 
 ## How it works
 
-This project is an on-chip aging and PVT test structure built only from GF180MCU standard cells (`gf180mcu_fd_sc_mcu7t5v0`). It holds 27 ring oscillators:
+This project is an on-chip aging and PVT test structure built only from GF180MCU standard cells (`gf180mcu_fd_sc_mcu7t5v0`). It holds 27 monitor ring oscillators and a separate clock oscillator:
 
 - **12 independent aging pairs, grouped in 4 experiment sets.** Each pair is a reference copy and a stressable copy of the same ring, with its own stress switch. A set has three pairs that are aged together:
   - an **inverter pair** (34 `inv_1`): the classic stressed-versus-reference comparison, in which the stopped reference itself carries DC stress;
@@ -17,6 +17,7 @@ This project is an on-chip aging and PVT test structure built only from GF180MCU
   - a **gated NAND2 pair with twice the stages** (71 stages, half the frequency): same devices and duty cycle, half the switching rate.
   Comparing the two gated pairs separates bias temperature instability (BTI) from hot-carrier degradation (HCI).
 - **Three rings of other cell types** (NAND2, NOR3, delay cells) for process and temperature studies.
+- **A trimmed clock oscillator** on `uio[6]` that feeds an external project with 40 to 50 MHz. It is independent of the monitor and never runs together with its rings (see Clock oscillator).
 
 A shared counter turns the selected ring's frequency into a number that can be read on the demo board. This is the fully digital, silicon counterpart of the author's open notebook *Separating temperature from supply with two ring oscillators in GF180MCU* (IEEE SSCS Code-a-Chip, ISSCC 2027).
 
@@ -98,15 +99,74 @@ Each aging pair has its own stress bit. A command runs on the rising edge of `ST
 | 11 | stop stressing every pair |
 | 00 | no operation |
 
-Stressing a pair never touches the others, and stressed pairs stay stressed until a stop command or a reset. Addresses outside 0 to 23 are ignored. Commands are accepted while no measurement is running (`BUSY` low). `uio[6]` is high while any pair is stressed. `uio[7]` shows the stress state of the pair addressed by the last `START` or `STRESS` edge; a `WIN` = 00 command just selects a pair, so the state of every pair can be read back. Each stressed ring adds roughly 0.3 to 0.4 mW.
+Stressing a pair never touches the others, and stressed pairs stay stressed until a stop command or a reset. Addresses 24 to 31 are ignored; addresses 32 to 63 control the clock oscillator (see below), and `WIN` = 11 stops every pair whatever the address. Commands are accepted while no measurement is running (`BUSY` low). A pair cannot be put under stress while the clock oscillator runs. `uio[7]` shows the stress state of the pair addressed by the last `START` or `STRESS` edge; a `WIN` = 00 command just selects a pair, so the state of every pair can be read back. Each stressed ring adds roughly 0.3 to 0.4 mW.
 
 ### Outputs
 
 - `uo_out` (7-segment display): the hexadecimal digit of the count nibble selected by `uio[1:0]` (0 = least significant). The decimal point is `DONE`.
 - Raw mode (`uio[2]` = 1): `uo_out` is the count's low byte (`uio[0]` = 0) or high byte (`uio[0]` = 1), for reading with the RP2040.
-- `uio[3]` DONE, `uio[4]` BUSY, `uio[5]` OVERFLOW, `uio[6]` any pair stressed, `uio[7]` addressed pair stressed.
+- `uio[3]` DONE, `uio[4]` BUSY, `uio[5]` OVERFLOW, `uio[6]` clock oscillator output, `uio[7]` stress state of the addressed pair (or oscillator running, when the last address was 32 or higher).
 
 `uio[2:0]` are the high address bits when `START` or `STRESS` rises, and the display controls afterwards. The display controls are registered, so the display follows them one clock cycle later.
+
+### Clock oscillator
+
+A separate ring delivers a clock on `uio[6]` for an external project. It has its own ring, trim register and output divider, it is never connected to the counter, and it never runs together with the monitor rings.
+
+**Why it has a trim code.** The frequency of a standard-cell ring changes 3.1 times between the fastest corner (ff, -40 C, 3.6 V) and the slowest (ss, 125 C, 3.0 V), and 1.64 times between ff and typical, while the 40 to 50 MHz band allows only 1.25 times. A fixed ring that never exceeds 50 MHz would run at about 30 MHz typical and 16 MHz at ss. The 5-bit trim code covers the spread: code 0, the one after reset, stays below 50 MHz in every corner, and in every corner some code gives 40 to 50 MHz.
+
+**Circuit.** A NAND2 enable followed by five delay sections of 1, 2, 4, 8 and 16 `or2_1` cells with tied inputs (about 0.26 ns each at 25 C, 3.3 V). A `mux2_1` bypasses section i when bit i of the code is 1, so code 0 is the longest (slowest) ring and code 31 the shortest. All sections use the same cell, so their weights track over process, voltage and temperature, and the frequency rises with the code at every corner. A flip-flop divides the ring by 2: the output has a 48 to 50 % duty cycle in the 40 to 50 MHz band (47.6 % at worst, code 31) and stays at 0 while the oscillator is stopped. The ring cells are protected from the resizer like the other rings (38 cells, `u_ro_osc`).
+
+**Commands** (rising edge of `STRESS`, address A = 32 + code, `WIN` as opcode):
+
+| WIN | Command |
+|---|---|
+| 01 | load the code A[4:0] and start; accepted only while stopped and with no pair under stress |
+| 10 | stop |
+| 00 | no operation; `uio[7]` then shows 1 while the oscillator runs |
+
+After reset the oscillator is stopped and its code is 0. To change the code, stop it and start it again with the new code.
+
+**Interlock with the monitor.** The oscillator does not start while a pair is under stress (stop the stress first, for example with `WIN` = 11). While it runs, `START` is ignored for every address except 51, the external clock, and stress commands cannot start a pair. Stop the oscillator to use the monitor again. Address 51 stays available so that the output can be looped back to `ui[7]` and counted.
+
+**Frequencies.** Transistor-level simulation of the extracted layout (CDL cells with the SPEF RC of the gds run; min RC with ff, max RC with ss), output on `uio[6]` in MHz:
+
+| Corner | code 0 (after reset) | code 31 | codes in 40 to 50 MHz | closest to 45 MHz |
+|---|---|---|---|---|
+| ff, -40 C, 3.6 V (fastest) | 42.7 | 197 | 0 to 5 | 2: 44.9 |
+| ff, 25 C, 3.3 V | | | 7 to 13 | 10: 45.0 |
+| typical, 25 C, 3.3 V | 25.0 | 116 | 15 to 20 | 18: 45.5 |
+| fs, 25 C, 3.3 V | | | 17 to 21 | 19: 44.6 |
+| sf, 25 C, 3.3 V | | | 15 to 19 | 17: 44.3 |
+| ss, 25 C, 3.3 V | | | 23 to 25 | 24: 45.5 |
+| ss, 125 C, 3.0 V (slowest) | 12.8 | 59.0 | 27 to 29 | 28: 44.0 |
+
+Code 0 peaks at 42.7 MHz in the fastest corner (fs and sf at -40 C, 3.6 V give 30.7 and 33.1 MHz; ff at 125 C gives 29.4 MHz). Inside the band one code step changes the frequency by 2.5 to 2.8 % in the fastest corner, 3 to 5 % at typical and 8 to 9 % in the slowest corner. Typical-corner table, MHz per code: 0: 25.0, 4: 27.8, 8: 31.8, 12: 36.3, 14: 39.0, 15: 40.6, 16: 41.8, 17: 43.6, 18: 45.5, 19: 47.6, 20: 50.0, 21: 52.5, 24: 64.7, 28: 86.5, 31: 116. The first rising edge of the output comes about one ring period after the start command (3 to 41 ns, depending on code and corner).
+
+**Calibration.** Do it once per chip, at the temperature and supply where the external project will run:
+
+1. Loop `uio[6]` back to `ui[7]` with a jumper (or watch `uio[6]` with a frequency counter or an oscilloscope).
+2. Start with code 16: `STRESS` edge with A = 48 and `WIN` = 01.
+3. Measure A = 51 with `WIN` = 0: f = N * 156.25 kHz at a 40 MHz project clock, so 40 to 50 MHz reads N = 256 to 320, and 45 MHz reads 288.
+4. Stop (`WIN` = 10, any A from 32 to 63), change the code (higher code, higher frequency) and repeat. The frequency rises monotonically with the code, so a binary search takes five steps.
+5. Keep the code closest to 44 to 46 MHz.
+
+**Drift after calibration.** Typical chip calibrated to 45.5 MHz (code 18) at 25 C, 3.3 V:
+
+| Condition | -40 C | 0 C | 25 C | 50 C | 85 C | 125 C |
+|---|---|---|---|---|---|---|
+| 3.3 V | 54.1 | 48.4 | 45.5 | 43.0 | 40.0 | 37.2 |
+
+| Condition | 3.0 V | 3.15 V | 3.3 V | 3.45 V | 3.6 V |
+|---|---|---|---|---|---|
+| 25 C | 40.8 | 43.2 | 45.5 | 47.7 | 49.9 |
+
+The frequency falls 0.25 %/C and rises 3.3 % per 100 mV. A chip calibrated near 45 MHz stays in 40 to 50 MHz from about -11 C to 84 C at 3.3 V, over the whole 3.0 to 3.6 V range at 25 C, and within plus or minus 20 C and plus or minus 100 mV combined.
+
+**Cautions.**
+- The 50 MHz limit holds for code 0 in every corner and for the calibrated code near its calibration point. A code above the calibrated one can exceed it (up to 197 MHz with code 31 in the fastest corner): raise the code while measuring and never keep a code that measured above 50 MHz.
+- A clock this fast must cross the Tiny Tapeout output multiplexer, the pad and the board. Tiny Tapeout rates its SKY130 outputs at 33 MHz and publishes no figure for the GF180 pads, so check the waveform where the external project receives it.
+- While it runs, the oscillator draws switching current from the same supply as the monitor. The interlock keeps the two from running at the same time, so it cannot disturb a measurement or a stress.
 
 ### What the pairs measure
 
@@ -176,8 +236,9 @@ You need the Tiny Tapeout demo board and TT Commander. Values below assume a 40 
 5. **Baseline.** Before any stress, measure all 24 aging rings (A = 0 to 23) with the same `WIN` you will use later and record r(0) for every pair. Also measure k = f_short / f_long for each set from the stressable copies of its gated pairs.
 6. **Age a set.** Start the stress on the three pairs of the set, one command each (`WIN` = 01, `STRESS` from 0 to 1): for set 1, addresses 2, 10 and 18. `uio[7]` goes high after each. Within a second, measure each pair once more and use this as r(0+) (it removes the self-heating step). Leave the board powered. Every few hours or days, measure each stressable ring and then its reference, log r_I, r_S and r_L, and compute H and B. Keep the other pairs as they are during the experiment. Stop with `WIN` = 10 on each address, or `WIN` = 11 for all, and keep measuring to follow the recovery.
 7. **Repeat** with the other sets, for example at another temperature or for another duration. BTI accelerates with temperature, while classic long-channel HCI grows in the cold.
-8. **Temperature and process (optional).** With no pair stressed, record N for rings N, R and D, and for a reference ring, at several known temperatures (a hot plate or a heat gun with a thermocouple near the chip), and at two supply voltages if your setup can change them. Fit the sensitivity matrix of this chip from those points (see Process and temperature). Compare chips or boards for the process fingerprint.
+8. **Clock oscillator (optional).** Make sure no pair is stressed, then follow the calibration in Clock oscillator: loop `uio[6]` back to `ui[7]`, start with A = 48 and `WIN` = 01 (code 16), measure A = 51, stop with `WIN` = 10 and adjust the code until N is 256 to 320 at `WIN` = 0. Stop it before using the monitor again.
+9. **Temperature and process (optional).** With no pair stressed, record N for rings N, R and D, and for a reference ring, at several known temperatures (a hot plate or a heat gun with a thermocouple near the chip), and at two supply voltages if your setup can change them. Fit the sensitivity matrix of this chip from those points (see Process and temperature). Compare chips or boards for the process fingerprint.
 
 ## External hardware
 
-None required. The demo board and TT Commander are enough. A known external clock on `ui[7]` and a thermocouple with a heat source are optional, for calibration and temperature experiments.
+None required. The demo board and TT Commander are enough. A known external clock on `ui[7]` and a thermocouple with a heat source are optional, for calibration and temperature experiments. To calibrate the clock oscillator, a jumper from `uio[6]` to `ui[7]` (or a frequency counter or oscilloscope on `uio[6]`); the external project connects to `uio[6]` and ground.
