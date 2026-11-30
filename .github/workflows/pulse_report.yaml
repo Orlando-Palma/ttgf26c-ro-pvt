@@ -146,7 +146,8 @@ jobs:
                   grp[key] += 1; worst[key] = max(worst[key], float(m.group(3)))
               print('  SLEWRPT total', sum(grp.values()))
               for k, v in sorted(grp.items()): print('  SLEWGRP', k, v, 'worst slew', worst[k])
-              print('\n'.join('  SLEWLINE ' + l for l in sec.splitlines()[:12]))
+              print('\n'.join('  SLEWLINE ' + l for l in sec.splitlines() if 'u_ro_' in l))
+              print('  SLEWLOGICNETS', collections.Counter(re.sub(r'/\w+$', '', l.split()[0]) for l in sec.splitlines() if '(VIOLATED)' in l and 'u_ro_' not in l).most_common(8))
           data = {'ff': ff, 'cone': cone, 'bnd': bnd, 'extra': extra, 'loads_q': loads[q], 'spef': spef,
                   'ginst': ginst, 'place': place}
           b = base64.b64encode(gzip.compress(json.dumps(data).encode(), 9)).decode()
