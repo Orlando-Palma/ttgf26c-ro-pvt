@@ -130,11 +130,12 @@ jobs:
           dfile = glob.glob(f + '/def/*.def')[0]
           dtxt = open(dfile).read()
           units = int(re.search(r'UNITS DISTANCE MICRONS (\d+)', dtxt).group(1))
-          pos = collections.defaultdict(list)
+          pos = collections.defaultdict(list); cellpos = []
           for name, cell, x, y in re.findall(r'^\s*-\s+(\S+)\s+(\S+)\s+\+\s+(?:PLACED|FIXED)\s+\(\s*(\d+)\s+(\d+)\s*\)', dtxt, re.M):
               n = norm(name)
               m = re.match(r'(g_pair\[\d+\]\.(?:\w+\.)*u_ro_(?:ref|str))\.', n) or re.match(r'(u_ro_[nrd])\.', n)
               if m: pos[m.group(1)].append((int(x) / units, int(y) / units, cell))
+              if n.startswith(('g_pair', 'u_ro_')) and '.u_ro_' in '.' + n: cellpos.append((n, cell.split('__')[1], int(x) / units, int(y) / units))
           place = {k: {'n': len(v), 'cx': sum(a for a, b, c in v) / len(v), 'cy': sum(b for a, b, c in v) / len(v),
                        'x0': min(a for a, b, c in v), 'x1': max(a for a, b, c in v), 'y0': min(b for a, b, c in v),
                        'y1': max(b for a, b, c in v), 'cells': dict(collections.Counter(c.split('__')[1] for a, b, c in v))}
@@ -150,7 +151,7 @@ jobs:
               for mm in re.finditer(r'(max cap[^\n]*\n(?:.*\n){0,25})', t, re.I):
                   print('  CAPRPT', os.path.basename(rpt)); print(mm.group(1)); break
           data = {'ff': ff, 'cone': cone, 'bnd': bnd, 'extra': extra, 'loads_q': loads[q], 'spef': spef,
-                  'ginst': ginst, 'place': place}
+                  'ginst': ginst, 'place': place, 'cellpos': cellpos}
           b = base64.b64encode(gzip.compress(json.dumps(data).encode(), 9)).decode()
           print('SHA', hashlib.sha256(b.encode()).hexdigest(), 'LEN', len(b))
           for i in range(0, len(b), 100): print('L%05d %s' % (i // 100, b[i:i + 100]))
