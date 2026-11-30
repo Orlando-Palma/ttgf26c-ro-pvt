@@ -52,7 +52,7 @@ Simulated sensitivity of the 35-stage ring (typical, 25 C, 3.3 V), per 10 mV of 
 
 Released all at once, a ring whose nodes all idle at 1 starts with every stage switching together and can lock into a harmonic: in simulation, 7 of 20 Monte Carlo samples stayed at about three times the fundamental. The enable is therefore released in two phases: even stages first (a `buf_4`), odd stages about 1 to 3 ns later (through a `dlyc_1`). With an odd number of stages this leaves a single stage ready to switch, so the ring starts with one wavefront. Long rings split each phase over two chained `buf_4` to respect the 0.2 pF max-capacitance limit.
 
-Checked on the final layout at transistor level, with the extracted RC of every net of the ring (pairs 4 and 8, both copies; ff, typical, ss, fs, sf corners plus 32 Monte Carlo samples of local mismatch in ff): the odd-stage enable reaches its first stage at least 0.66 ns after the last even-stage enable (0.92 ns in the short rings), and every ring locked to its fundamental mode within 2.4 to 5.6 ns of the enable, well inside the 75 ns that the ring runs before the counting window opens.
+Checked on the final layout (with the clock oscillator) at transistor level, with the extracted RC of every net of the ring (pairs 4 and 8, both copies; ff, typical, ss, fs, sf corners plus 32 Monte Carlo samples of local mismatch in ff): the odd-stage enable reaches its first stage at least 0.67 ns after the last even-stage enable (0.91 ns in the short rings), and every ring locked to its fundamental mode within 2.4 to 5.6 ns of the enable, well inside the 75 ns that the ring runs before the counting window opens.
 
 ### Frequencies
 
@@ -61,15 +61,15 @@ Simulated in ngspice with the cells' CDL netlists and the GF180MCU device models
 | Ring | typical, 25 C, 3.3 V (MHz) | ss, 125 C, 3.0 V (MHz) | ff, -40 C, 3.6 V (MHz) |
 |---|---|---|---|
 | inverter pairs (A = 0 to 7) | 176 | 93 | 288 |
-| gated pairs, 35 stages (A = 8 to 15) | 123 to 134 | 62 to 69 | 208 to 223 |
-| gated pairs, 71 stages (A = 16 to 23) | 62 to 66 | 31.5 to 34 | 105 to 111 |
+| gated pairs, 35 stages (A = 8 to 15) | 127 to 128 | 65 | 215 to 216 |
+| gated pairs, 71 stages (A = 16 to 23) | 62 to 63 | 32 | 106 |
 | N (A = 48) | 141 | 73 | 235 |
 | R (A = 49) | 127 | 63 | 223 |
 | D (A = 50) | 116 | 60 | 198 |
 
-The two copies of a gated pair differ by up to 5 % because their wiring differs (r(0) removes it); k = f_short / f_long is between 1.9 and 2.1. Temperature and supply sensitivities of the inverter, N, R and D rings are in *Process and temperature*.
+In the final layout the two copies of pairs 4 and 8 differ by 0.4 to 1.0 % because their wiring differs (r(0) removes it); in the previous layout it reached 6 %. k = f_short / f_long is 2.02 to 2.06. Temperature and supply sensitivities of the inverter, N, R and D rings are in *Process and temperature*.
 
-**Ring-to-counter path.** Static timing analysis does not cover the asynchronous path from the rings to the first counter flip-flop, so it was simulated at transistor level on the final layout: for each of the 27 addresses, the cells that the logic routes the selected ring through (4 or 5 levels of the selection multiplexer), the first two counter stages and their loads, with the extracted RC of every net carrying the ring signal (min, nom or max SPEF), in the ff, fs and sf corners at -40 C and 3.6 V, typical, and ss at 125 C and 3.0 V. All 135 cases count every edge. The shortest high or low phase at the flip-flop clock pin is 1.67 ns (ff), against a minimum pulse width of 0.69 to 0.81 ns at typical, and the duty cycle stays between 47 and 54 %.
+**Ring-to-counter path.** Static timing analysis does not cover the asynchronous path from the rings to the first counter flip-flop, so it was simulated at transistor level on the final layout (with the clock oscillator): for each of the 27 addresses, the cells that the logic routes the selected ring through (4 or 5 levels of the selection multiplexer), the first two counter stages and their loads, with the extracted RC of every net carrying the ring signal (min, nom or max SPEF), in the ff, fs and sf corners at -40 C and 3.6 V, typical, and ss at 125 C and 3.0 V. All 135 cases count every edge. The shortest high or low phase at the flip-flop clock pin is 1.67 ns (ff), against a minimum pulse width of 0.69 to 0.81 ns at typical, and the duty cycle stays between 48 and 54 %. On the same netlist, each of the 63 addresses other than 51 passes only its own ring to the counter (none for the empty ones).
 
 ### Measurement
 
@@ -165,7 +165,15 @@ The frequency falls 0.25 %/C and rises 3.3 % per 100 mV. A chip calibrated near 
 
 **Cautions.**
 - The 50 MHz limit holds for code 0 in every corner and for the calibrated code near its calibration point. A code above the calibrated one can exceed it (up to 197 MHz with code 31 in the fastest corner): raise the code while measuring and never keep a code that measured above 50 MHz.
-- A clock this fast must cross the Tiny Tapeout output multiplexer, the pad and the board. Tiny Tapeout rates its SKY130 outputs at 33 MHz and publishes no figure for the GF180 pads, so check the waveform where the external project receives it.
+- **Output pad.** On TTGF26c every `uo` and `uio` pin uses the `gf180mcu_ocd_io__bi_24t` pad at 24 mA with fast slew (`TT_PAD_INOUT` in `tt_gf_wrapper.v`, tt-multiplexer branch `ttgf26c`). Its liberty tables (A to PAD, fast slew) give these 10-90 % rise / fall times, by external load:
+
+  | Corner | 20 pF | 30 pF | 50 pF |
+  |---|---|---|---|
+  | ff, -40 C, 3.63 V | 1.04 / 0.90 ns | 1.42 / 1.22 ns | 2.21 / 1.87 ns |
+  | typical, 25 C, 3.3 V | 1.70 / 1.40 ns | 2.31 / 1.87 ns | 3.56 / 2.86 ns |
+  | ss, 125 C, 2.97 V | 3.08 / 2.51 ns | 4.17 / 3.32 ns | 6.42 / 5.00 ns |
+
+  At 50 MHz each half period lasts 10 ns, so the pad swings fully up to 50 pF even in the slow corner, and its rise and fall delays differ by about 0.3 ns at most (1.5 % of duty cycle at 50 MHz). GlobalFoundries rates the same pad at 100 MHz into 50 pF in fast-slew mode. Tiny Tapeout publishes no output limit for GF180 (its 33 MHz figure is for SKY130). What the tables do not cover is the route from the tile through the Tiny Tapeout multiplexer to the pad, and the board: keep the load near 20 pF (a short wire or PMOD, no long cable) and check the waveform where the external project receives it.
 - While it runs, the oscillator draws switching current from the same supply as the monitor. The interlock keeps the two from running at the same time, so it cannot disturb a measurement or a stress.
 
 ### What the pairs measure
@@ -192,7 +200,7 @@ B collects the AC NBTI of the signal pMOS, the AC PBTI of the signal nMOS and th
 
 **Precision (estimated).** Counting adds about 0.01 mV equivalent after averaging 100 readings at WIN = 3. The dominant term is the spread of the aging itself between pairs, estimated at 3 to 10 % of the signal. For a total shift of about 5 mV, one set gives H and B with about 0.5 to 0.7 mV (1 sigma); averaging sets improves it.
 
-**Placement.** The placer does not keep the two copies of a pair together: in the final layout they are 22 to 277 um apart. Static gradients are removed by r(0). Dynamic gradients come from the self-heating and IR drop of the stressed rings: about 0.04 C and a few tenths of a mV on and next to a running ring, a step of about 0.2 to 0.5 mV equivalent when a stress starts or stops. Keep the set of stressed rings constant during an experiment, and take a fresh r(0+) within a second after any change.
+**Placement.** The placer does not keep the two copies of a pair together: in the final layout their centres are 8 to 277 um apart. Static gradients are removed by r(0). Dynamic gradients come from the self-heating and IR drop of the stressed rings: about 0.04 C and a few tenths of a mV on and next to a running ring, a step of about 0.2 to 0.5 mV equivalent when a stress starts or stops. Keep the set of stressed rings constant during an experiment, and take a fresh r(0+) within a second after any change.
 
 **Recovery.** BTI partly recovers once the stress is removed; HCI does not. Measure the stressable ring while its pair is still stressed, since it is running anyway, and the reference immediately after. After a gated pair is stopped, its running copy idles without BTI stress, so its recovery is clean.
 
