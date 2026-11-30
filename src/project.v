@@ -38,7 +38,7 @@
  *
  * Clock oscillator (independent of the monitor, output on uio_out[6]): a ring with a 5-bit trim
  * code (binary-weighted or2_1 delay sections bypassed by mux2_1), divided by 2 for a 50 % duty
- * cycle. Code 0 is the slowest (at most ~42 MHz in the fastest corner, ff -40 C 3.6 V); the user
+ * cycle. Code 0 is the slowest (at most ~44 MHz in the fastest corner, ff -40 C 3.6 V); the user
  * raises the code while measuring the output until it lands in 40-50 MHz. Commands use the same
  * STRESS edge with A[5] = 1 (A = 32 + code):
  *   01: load the code A[4:0] and start (only while stopped and with no pair under stress)

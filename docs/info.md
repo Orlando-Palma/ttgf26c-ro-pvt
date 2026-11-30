@@ -134,7 +134,7 @@ A separate ring delivers a clock on `uio[6]` for an external project. It has its
 
 **Why it has a trim code.** The frequency of a standard-cell ring changes 3.1 times between the fastest corner (ff, -40 C, 3.6 V) and the slowest (ss, 125 C, 3.0 V), and 1.64 times between ff and typical, while the 40 to 50 MHz band allows only 1.25 times. A fixed ring that never exceeds 50 MHz would run at about 30 MHz typical and 16 MHz at ss. The 5-bit trim code covers the spread: code 0, the one after reset, stays below 50 MHz in every corner, and in every corner some code gives 40 to 50 MHz.
 
-**Circuit.** A NAND2 enable followed by five delay sections of 1, 2, 4, 8 and 16 `or2_1` cells with tied inputs (about 0.26 ns each at 25 C, 3.3 V). A `mux2_1` bypasses section i when bit i of the code is 1, so code 0 is the longest (slowest) ring and code 31 the shortest. All sections use the same cell, so their weights track over process, voltage and temperature, and the frequency rises with the code at every corner. A flip-flop divides the ring by 2: the output has a 48 to 50 % duty cycle in the 40 to 50 MHz band (47.6 % at worst, code 31) and stays at 0 while the oscillator is stopped. The ring cells are protected from the resizer like the other rings (38 cells, `u_ro_osc`).
+**Circuit.** A NAND2 enable followed by five delay sections of 1, 2, 4, 8 and 16 `or2_1` cells with tied inputs (about 0.26 ns each at 25 C, 3.3 V). A `mux2_1` bypasses section i when bit i of the code is 1, so code 0 is the longest (slowest) ring and code 31 the shortest. All sections use the same cell, so their weights track over process, voltage and temperature, and the frequency rises with the code at every corner. A flip-flop divides the ring by 2: the output has a 48 to 50 % duty cycle in the 40 to 50 MHz band (47.7 % at worst; 47.2 % with code 31) and stays at 0 while the oscillator is stopped. The ring cells are protected from the resizer like the other rings (38 cells, `u_ro_osc`).
 
 **Commands** (rising edge of `STRESS`, address A = 32 + code, `WIN` as opcode):
 
@@ -152,15 +152,15 @@ After reset the oscillator is stopped and its code is 0. To change the code, sto
 
 | Corner | code 0 (after reset) | code 31 | codes in 40 to 50 MHz | closest to 45 MHz |
 |---|---|---|---|---|
-| ff, -40 C, 3.6 V (fastest) | 42.7 | 197 | 0 to 5 | 2: 44.9 |
-| ff, 25 C, 3.3 V | | | 7 to 13 | 10: 45.0 |
-| typical, 25 C, 3.3 V | 25.0 | 116 | 15 to 20 | 18: 45.5 |
-| fs, 25 C, 3.3 V | | | 17 to 21 | 19: 44.6 |
-| sf, 25 C, 3.3 V | | | 15 to 19 | 17: 44.3 |
-| ss, 25 C, 3.3 V | | | 23 to 25 | 24: 45.5 |
-| ss, 125 C, 3.0 V (slowest) | 12.8 | 59.0 | 27 to 29 | 28: 44.0 |
+| ff, -40 C, 3.6 V (fastest) | 43.5 | 202 | 0 to 5 | 1: 44.6 |
+| ff, 25 C, 3.3 V | | | 7 to 12 | 10: 45.3 |
+| typical, 25 C, 3.3 V | 25.6 | 119 | 15 to 19 | 17: 45.1 |
+| fs, 25 C, 3.3 V | | | 16 to 20 | 18: 44.0 |
+| sf, 25 C, 3.3 V | | | 15 to 18 | 17: 45.9 |
+| ss, 25 C, 3.3 V | | | 22 to 25 | 24: 46.5 |
+| ss, 125 C, 3.0 V (slowest) | 13.1 | 60.7 | 27 to 29 | 28: 45.5 |
 
-Code 0 peaks at 42.7 MHz in the fastest corner (fs and sf at -40 C, 3.6 V give 30.7 and 33.1 MHz; ff at 125 C gives 29.4 MHz). Inside the band one code step changes the frequency by 2.5 to 2.8 % in the fastest corner, 3 to 5 % at typical and 8 to 9 % in the slowest corner. Typical-corner table, MHz per code: 0: 25.0, 4: 27.8, 8: 31.8, 12: 36.3, 14: 39.0, 15: 40.6, 16: 41.8, 17: 43.6, 18: 45.5, 19: 47.6, 20: 50.0, 21: 52.5, 24: 64.7, 28: 86.5, 31: 116. The first rising edge of the output comes about one ring period after the start command (3 to 41 ns, depending on code and corner).
+Code 0 peaks at 43.5 MHz in the fastest corner (fs and sf at -40 C, 3.6 V give 31.4 and 33.9 MHz; ff at 125 C gives 30.0 MHz). The frequency rises monotonically with the code in every simulated corner. Inside the band one code step changes the frequency by 2.4 to 3.2 % in the fastest corner, 4 to 5 % at typical and 9 to 10 % in the slowest corner. Typical-corner table, MHz per code: 0: 25.6, 4: 28.5, 8: 32.2, 12: 36.8, 14: 39.6, 15: 41.1, 16: 43.2, 17: 45.1, 18: 47.0, 19: 49.2, 20: 52.1, 21: 54.8, 24: 65.9, 28: 89.0, 31: 119. The first rising edge of the output comes about one ring period after the start command (3 to 40 ns, depending on code and corner). These values are from the final layout, with the gated N and R; the previous layout gave 2 to 3 % lower frequencies.
 
 **Calibration.** Do it once per chip, at the temperature and supply where the external project will run:
 
@@ -170,20 +170,20 @@ Code 0 peaks at 42.7 MHz in the fastest corner (fs and sf at -40 C, 3.6 V give 3
 4. Stop (`WIN` = 10, any A from 32 to 63), change the code (higher code, higher frequency) and repeat. The frequency rises monotonically with the code, so a binary search takes five steps.
 5. Keep the code closest to 44 to 46 MHz.
 
-**Drift after calibration.** Typical chip calibrated to 45.5 MHz (code 18) at 25 C, 3.3 V:
+**Drift after calibration.** Typical chip calibrated to 45.1 MHz (code 17) at 25 C, 3.3 V:
 
 | Condition | -40 C | 0 C | 25 C | 50 C | 85 C | 125 C |
 |---|---|---|---|---|---|---|
-| 3.3 V | 54.1 | 48.4 | 45.5 | 43.0 | 40.0 | 37.2 |
+| 3.3 V | 53.7 | 48.0 | 45.1 | 42.5 | 39.6 | 36.8 |
 
 | Condition | 3.0 V | 3.15 V | 3.3 V | 3.45 V | 3.6 V |
 |---|---|---|---|---|---|
-| 25 C | 40.8 | 43.2 | 45.5 | 47.7 | 49.9 |
+| 25 C | 40.4 | 42.8 | 45.1 | 47.3 | 49.4 |
 
-The frequency falls 0.25 %/C and rises 3.3 % per 100 mV. A chip calibrated near 45 MHz stays in 40 to 50 MHz from about -11 C to 84 C at 3.3 V, over the whole 3.0 to 3.6 V range at 25 C, and within plus or minus 20 C and plus or minus 100 mV combined.
+The frequency falls 0.24 %/C near room temperature (0.23 %/C on average from -40 to 125 C) and rises 3.3 % per 100 mV. A chip calibrated near 45 MHz stays in 40 to 50 MHz from about -14 C to 80 C at 3.3 V, over the whole 3.0 to 3.6 V range at 25 C, and within plus or minus 20 C and plus or minus 100 mV combined.
 
 **Cautions.**
-- The 50 MHz limit holds for code 0 in every corner and for the calibrated code near its calibration point. A code above the calibrated one can exceed it (up to 197 MHz with code 31 in the fastest corner): raise the code while measuring and never keep a code that measured above 50 MHz.
+- The 50 MHz limit holds for code 0 in every corner and for the calibrated code near its calibration point. A code above the calibrated one can exceed it (up to 202 MHz with code 31 in the fastest corner): raise the code while measuring and never keep a code that measured above 50 MHz.
 - **Output pad.** On TTGF26c every `uo` and `uio` pin uses the `gf180mcu_ocd_io__bi_24t` pad at 24 mA with fast slew (`TT_PAD_INOUT` in `tt_gf_wrapper.v`, tt-multiplexer branch `ttgf26c`). Its liberty tables (A to PAD, fast slew) give these 10-90 % rise / fall times, by external load:
 
   | Corner | 20 pF | 30 pF | 50 pF |
