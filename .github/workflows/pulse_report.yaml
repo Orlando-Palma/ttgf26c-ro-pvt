@@ -40,7 +40,7 @@ jobs:
               for p, n in pins.items():
                   if not n: continue
                   (drv.__setitem__(n, name) if p in OUT else loads[n].append((name, p)))
-          taps = [n for n, (c, p) in inst.items() if 'u_tap' in n]
+          taps = [n for n, (c, p) in inst.items() if 'u_tap' in n and 'u_ro_osc' not in n]   # clock oscillator excluded
           print('taps', len(taps))
           hit = collections.Counter(); todo = [inst[t][1]['ZN'] for t in taps]; seen0 = set()
           while todo:
