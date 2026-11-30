@@ -1,0 +1,141 @@
+# Temporary diagnostic: dumps the counter input cone (ring taps -> first counter flip-flop)
+# of a gds run, with its SPEF parasitics, into the job log.
+name: pulse-report
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "gds workflow run id"
+        required: true
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: GDS_logs
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: logs
+      - name: Dump cone
+        run: |
+          cat > s.py <<'PY'
+          import glob, re, os, json, gzip, base64, hashlib, collections
+          f = sorted(glob.glob('logs/**/final', recursive=True))[-1]
+          nl = glob.glob(f + '/nl/*.nl.v')[0]
+          print('netlist', nl)
+          txt = open(nl).read()
+          body = txt[txt.index(');', txt.index('module')) + 2:]
+          inst = {}
+          for m in re.finditer(r'^\s*(gf180mcu_fd_sc_mcu7t5v0__\w+)\s+(\\\S+\s|\S+)\s*\((.*?)\);', body, re.M | re.S):
+              cell, name, pins = m.group(1).split('__')[1], m.group(2).strip(), m.group(3)
+              inst[name] = (cell, {p: n.strip() for p, n in re.findall(r'\.(\w+)\(\s*([^()]*?)\s*\)', pins)})
+          print('instances', len(inst))
+          OUT = {'Z', 'ZN', 'Q'}
+          norm = lambda t: t.replace('\\', '').strip()
+          drv = {}; loads = collections.defaultdict(list)
+          for name, (cell, pins) in inst.items():
+              for p, n in pins.items():
+                  if not n: continue
+                  (drv.__setitem__(n, name) if p in OUT else loads[n].append((name, p)))
+          taps = [n for n, (c, p) in inst.items() if 'u_tap' in n and 'u_ro_osc' not in n]   # clock oscillator excluded
+          print('taps', len(taps))
+          hit = collections.Counter(); todo = [inst[t][1]['ZN'] for t in taps]; seen0 = set()
+          while todo:
+              n = todo.pop()
+              if n in seen0: continue
+              seen0.add(n)
+              for l, p in loads[n]:
+                  c = inst[l][0]
+                  if c.startswith(('dff', 'latq', 'sdff', 'icg')): hit[(l, p, c)] += 1; continue
+                  for pp, m in inst[l][1].items():
+                      if pp in OUT and m: todo.append(m)
+          print('sequential cells reached from the taps', hit)
+          ffs = [l for (l, p, c) in hit if p in ('CLK', 'CLKN') and c.startswith('dffrnq')]
+          ff = ffs[0]
+          ck = inst[ff][1]['CLK']
+          cone, bnd, todo, seen = {}, {}, [ck], set()
+          while todo:
+              n = todo.pop()
+              if n in seen: continue
+              seen.add(n)
+              d = drv.get(n)
+              if d is None: bnd[n] = 'port_or_const'; continue
+              c = inst[d][0]
+              if c.startswith(('dff', 'latq', 'sdff')) or 'u_tap' in d: bnd[n] = d; continue
+              cone[d] = inst[d]
+              for p, m in inst[d][1].items():
+                  if p not in OUT and m: todo.append(m)
+          q = inst[ff][1]['Q']; dn = inst[ff][1]['D']
+          extra = {k: inst[k] for k in [ff, drv.get(dn)] + [l for l, _ in loads[q]] if k}
+          for n in list(extra.values()):
+              pass
+          # second-level: loads of the D-input inverter input and of every net touched
+          nets = set(seen) | {q, dn} | {m for _, (c, p) in extra.items() for m in p.values() if m}
+          print('cone cells', len(cone), 'boundary nets', len(bnd), 'nets', len(nets))
+          for d, (c, p) in sorted(cone.items()): print('  CONE', c, d, p)
+          for n, d in sorted(bnd.items()): print('  BND', n, '<-', d, inst[d][0] if d in inst else '')
+          for d, (c, p) in sorted(extra.items()): print('  FFX', c, d, p)
+          sp = sorted(glob.glob(f + '/spef/**/*.spef', recursive=True))
+          print('spef files', sp)
+          spef = {}
+          for path in sp:
+              s = open(path).read()
+              nm = {k: v for k, v in re.findall(r'^(\*\d+)\s+(\S+)$', s.split('*PORTS')[0].split('*NAME_MAP')[-1], re.M)}
+              head = s[:s.index('*NAME_MAP')]
+              sec = {}
+              for m in re.finditer(r'^\*D_NET\s+(\S+)\s+\S+.*?^\*END', s, re.M | re.S):
+                  key = m.group(1); name = nm.get(key, key)
+                  nn = name.replace('\\', '')
+                  if any(nn == x.replace('\\', '') for x in nets):
+                      sec[nn] = re.sub(r'\*\d+', lambda t: nm.get(t.group(0), t.group(0)), m.group(0))
+              spef[os.path.basename(os.path.dirname(path)) + '/' + os.path.basename(path)] = {'head': head[-600:], 'nets': sec}
+              print(' ', path, 'sections', len(sec))
+          # gated rings: every instance and net of pairs 4 (35 stages) and 8 (71 stages), and of rings N and R
+          pre = ('g_pair[4].', 'g_pair[8].', 'u_ro_n.', 'u_ro_r.', 'u_ro_d.')
+          ginst = {k: v for k, v in inst.items() if norm(k).startswith(pre)}
+          gnets = {m for k, (c, p) in ginst.items() for m in p.values() if m}
+          print('gated instances', len(ginst), 'nets', len(gnets))
+          for path in sp:
+              s = open(path).read()
+              nm = {k: v for k, v in re.findall(r'^(\*\d+)\s+(\S+)$', s.split('*PORTS')[0].split('*NAME_MAP')[-1], re.M)}
+              want = {norm(x) for x in gnets}
+              sec = {}
+              for m in re.finditer(r'^\*D_NET\s+(\S+)\s+\S+.*?^\*END', s, re.M | re.S):
+                  nn = norm(nm.get(m.group(1), m.group(1)))
+                  if nn in want:
+                      sec[nn] = re.sub(r'\*\d+', lambda t: nm.get(t.group(0), t.group(0)), m.group(0))
+              spef[os.path.basename(os.path.dirname(path)) + '/' + os.path.basename(path)]['nets'].update(sec)
+          # placement: centroid and extent of every ring
+          dfile = glob.glob(f + '/def/*.def')[0]
+          dtxt = open(dfile).read()
+          units = int(re.search(r'UNITS DISTANCE MICRONS (\d+)', dtxt).group(1))
+          pos = collections.defaultdict(list)
+          for name, cell, x, y in re.findall(r'^\s*-\s+(\S+)\s+(\S+)\s+\+\s+(?:PLACED|FIXED)\s+\(\s*(\d+)\s+(\d+)\s*\)', dtxt, re.M):
+              n = norm(name)
+              m = re.match(r'(g_pair\[\d+\]\.(?:\w+\.)*u_ro_(?:ref|str))\.', n) or re.match(r'(u_ro_[nrd])\.', n)
+              if m: pos[m.group(1)].append((int(x) / units, int(y) / units, cell))
+          place = {k: {'n': len(v), 'cx': sum(a for a, b, c in v) / len(v), 'cy': sum(b for a, b, c in v) / len(v),
+                       'x0': min(a for a, b, c in v), 'x1': max(a for a, b, c in v), 'y0': min(b for a, b, c in v),
+                       'y1': max(b for a, b, c in v), 'cells': dict(collections.Counter(c.split('__')[1] for a, b, c in v))}
+                   for k, v in pos.items()}
+          for k in sorted(place): print('  RING', k, place[k])
+          for mtr in glob.glob(f + '/metrics.json'):
+              mj = json.load(open(mtr))
+              for key in sorted(mj):
+                  if any(t in key for t in ('utilization', 'instance__area', 'core__area', 'instance__count__stdcell', 'timing__setup__ws', 'timing__hold__ws', 'max_slew', 'max_cap')):
+                      print('  METRIC', key, mj[key])
+          for rpt in sorted(glob.glob('logs/**/*stapostpnr*/max_ss_125C_3v00/*.rpt', recursive=True)):
+              t = open(rpt).read()
+              for mm in re.finditer(r'(max cap[^\n]*\n(?:.*\n){0,25})', t, re.I):
+                  print('  CAPRPT', os.path.basename(rpt)); print(mm.group(1)); break
+          data = {'ff': ff, 'cone': cone, 'bnd': bnd, 'extra': extra, 'loads_q': loads[q], 'spef': spef,
+                  'ginst': ginst, 'place': place}
+          b = base64.b64encode(gzip.compress(json.dumps(data).encode(), 9)).decode()
+          print('SHA', hashlib.sha256(b.encode()).hexdigest(), 'LEN', len(b))
+          for i in range(0, len(b), 100): print('L%05d %s' % (i // 100, b[i:i + 100]))
+          print('B64END')
+          PY
+          python3 s.py
