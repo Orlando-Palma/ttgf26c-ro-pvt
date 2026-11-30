@@ -131,6 +131,22 @@ jobs:
               t = open(rpt).read()
               for mm in re.finditer(r'(max cap[^\n]*\n(?:.*\n){0,25})', t, re.I):
                   print('  CAPRPT', os.path.basename(rpt)); print(mm.group(1)); break
+          # max slew violators at ss 125 C, grouped by where the pin sits
+          for rpt in sorted(glob.glob('logs/**/*stapostpnr*/max_ss_125C_3v00/checks.rpt', recursive=True)):
+              t = open(rpt).read()
+              i = t.lower().find('max slew')
+              sec = t[i:t.find('=====', i + 10)] if i >= 0 else ''
+              grp = collections.Counter(); worst = collections.defaultdict(float)
+              for line in sec.splitlines():
+                  m = re.match(r'^\s*(\S+)\s+([0-9.]+)\s+([0-9.]+)\s+(-[0-9.]+)\s+\(VIOLATED\)', line)
+                  if not m: continue
+                  pin = norm(m.group(1))
+                  g = re.match(r'(g_pair\[\d+\]\.\w+\.\w+\.u_ro_\w+|u_ro_\w+)', pin)
+                  key = g.group(1) if g else 'logic'
+                  grp[key] += 1; worst[key] = max(worst[key], float(m.group(3)))
+              print('  SLEWRPT total', sum(grp.values()))
+              for k, v in sorted(grp.items()): print('  SLEWGRP', k, v, 'worst slew', worst[k])
+              print('\n'.join('  SLEWLINE ' + l for l in sec.splitlines()[:12]))
           data = {'ff': ff, 'cone': cone, 'bnd': bnd, 'extra': extra, 'loads_q': loads[q], 'spef': spef,
                   'ginst': ginst, 'place': place}
           b = base64.b64encode(gzip.compress(json.dumps(data).encode(), 9)).decode()
