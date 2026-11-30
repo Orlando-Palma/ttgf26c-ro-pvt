@@ -63,7 +63,7 @@ N and R are therefore gated like the NAND2 pairs: with the enable low, every sta
 - **N:** 27 `nand3_1`, signal on A1 and A2 (two stacked signal nMOS, as in a tied NAND2) and enable on A3 (bottom nMOS).
 - **R:** 15 `oai33_1`, signal on A1 to A3 (three stacked signal pMOS, as in a tied NOR3, with their nMOS in parallel) and enable on B1 to B3 (three parallel nMOS at the bottom; the B pMOS stack holds the output at 1 while stopped).
 
-Stopped (simulated), every node sits at 1: the signal pMOS at V_GS = 0, the signal nMOS at about 0.82 to 0.85 V (their source floats up to about 2.45 V), and the enable pMOS at -3.3 V, but these are off while the ring runs.
+Stopped (simulated), every node sits at 1: the signal pMOS at V_GS = 0, the signal nMOS at about 0.8 V (their source floats up to about 2.45 V at typical; 0.7 to 1.0 V from ff to ss), and the enable pMOS at -3.3 V, but these are off while the ring runs.
 
 **Choice of cells.** With `oai31_1` (a single enable nMOS in series), R loses part of its pMOS dominance and separating temperature from supply gets worse: the condition number of N + R in sf rises from 166 to 322. With the three parallel enable nMOS of `oai33_1`, R's supply sensitivity rises more than its temperature coefficient, and conditioning improves in every corner (see Process and temperature): N + R goes from 33 / 166 (typical / worst corner) to 22 / 54, and R + D from 64 / 84 to 32 / 38. The cost is about 590 um2 (utilization 64.2 % to 65.3 %) and lower frequencies, which also means fewer counts per window.
 
