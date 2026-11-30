@@ -14,8 +14,8 @@
  *   A = 0..7  : pairs 0-3,  inverter rings      (NAND2 + 34 inv_1): AC stress vs. DC-stressed reference
  *   A = 8..15 : pairs 4-7,  gated NAND2 rings   (35 stages)       : reference free of BTI stress
  *   A = 16..23: pairs 8-11, gated NAND2 rings   (71 stages, f/2)  : same, half the switching rate
- *   A = 48    : ring N  - NAND2 + 26 nand2_1 (inputs tied, stacked nMOS)
- *   A = 49    : ring R  - NAND2 + 14 nor3_1  (inputs tied, three stacked pMOS)
+ *   A = 48    : ring N  - 27 gated nand3_1 (A1 = A2 = signal: two stacked signal nMOS)
+ *   A = 49    : ring R  - 15 gated oai33_1 (A1-A3 = signal: three stacked signal pMOS)
  *   A = 50    : ring D  - NAND2 + 6 dlyb_1   (delay cells)
  *   A = 51    : external clock on ui_in[7]
  *   A = 24..47, 52..63: nothing (the count must stay 0); A >= 32 also addresses the oscillator
@@ -23,7 +23,9 @@
  * Experiment set k = pairs {k, 4+k, 8+k}. In a gated NAND2 ring every stage is a NAND2 with the
  * enable on its bottom-nMOS input: when stopped, every node idles at 1, so the signal pMOS see
  * Vgs = 0 (no NBTI). The enable is released in two phases (even stages, then odd stages ~2 ns later)
- * so that the ring starts with a single wavefront, in its fundamental mode.
+ * so that the ring starts with a single wavefront, in its fundamental mode. Rings N and R are gated
+ * the same way, so they do not age while stopped either (ring D cannot be gated: dlyb_1 has a
+ * single input, and while stopped half of its nodes sit at 0).
  *
  * Stress commands, on the rising edge of STRESS (ui_in[6]), with WIN (ui_in[5:4]) as opcode:
  *   01: start stressing pair P (its stressable ring runs continuously)
@@ -246,8 +248,8 @@ module tt_um_orlando_palma_ro_pvt (
   endgenerate
 
   wire osc_n, osc_r, osc_d;
-  opl_ro_nand #(.N_STAGES(26), .HALF_PS(2600)) u_ro_n (.en(ren & sel_n), .osc(osc_n));
-  opl_ro_nor  #(.N_STAGES(14), .HALF_PS(2700)) u_ro_r (.en(ren & sel_r), .osc(osc_r));
+  opl_ro_gnand3 #(.N_STAGES(27), .HALF_PS(2600)) u_ro_n (.en(ren & sel_n), .osc(osc_n));
+  opl_ro_goai33 #(.N_STAGES(15), .HALF_PS(2700)) u_ro_r (.en(ren & sel_r), .osc(osc_r));
   opl_ro_dly  #(.N_STAGES(6),  .HALF_PS(2800)) u_ro_d (.en(ren & sel_d), .osc(osc_d));
 
   // Clock oscillator: separate ring, never multiplexed into the counter. The divider toggles on each
@@ -400,38 +402,53 @@ module opl_ro_inv #(parameter N_STAGES = 34, parameter HALF_PS = 5000) (   // N_
   wire _unused_p = &{HALF_PS[0], 1'b0};
 endmodule
 
-module opl_ro_nand #(parameter N_STAGES = 26, parameter HALF_PS = 5500) (  // N_STAGES even
+// Gated ring N: every stage is a nand3_1 with A1 = A2 = signal (two stacked signal nMOS, as in the
+// tied NAND2 it replaces) and A3 = enable (bottom nMOS). Gated ring R: every stage is an oai33_1 with
+// A1-A3 = signal (three stacked signal pMOS, as in the tied NOR3 it replaces; their three nMOS in
+// parallel) and B1-B3 = enable (three parallel nMOS at the bottom; the B pMOS stack holds the output
+// at 1 while stopped). en = 0 forces every node to 1: the signal pMOS idle at Vgs = 0 and the signal
+// nMOS at Vgs ~0.8 V (their source floats up to ~2.45 V), so the rings do not age while stopped;
+// only the enable pMOS sit at Vgs = -VDD, and they are off while the ring runs. Two-phase release as
+// in opl_ro_gnand (even stages on en_a, odd stages on en_b, after a dlyc_1).
+module opl_ro_gnand3 #(parameter N_STAGES = 27, parameter HALF_PS = 5500) (   // N_STAGES odd
     input  wire en,
     output wire osc
 );
-  wire [N_STAGES:0] n;
-  (* keep *) gf180mcu_fd_sc_mcu7t5v0__nand2_1 u_en (.A1(en), .A2(n[N_STAGES]), .ZN(n[0]));
+  wire [N_STAGES-1:0] n;                // n[i] = input of stage i; stage i drives n[(i+1) % N_STAGES]
+  wire en_a, en_d, en_b;
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4  u_bufa (.I(en),   .Z(en_a));
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__dlyc_1 u_dly  (.I(en_a), .Z(en_d));     // en keeps a single load
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4  u_bufb (.I(en_d), .Z(en_b));
   genvar i;
   generate
     for (i = 0; i < N_STAGES; i = i + 1) begin : g_st
-      (* keep *) gf180mcu_fd_sc_mcu7t5v0__nand2_1 u_st (.A1(n[i]), .A2(n[i]), .ZN(n[i+1]));
+      (* keep *) gf180mcu_fd_sc_mcu7t5v0__nand3_1 u_st (
+          .A1(n[i]), .A2(n[i]), .A3((i % 2 == 0) ? en_a : en_b), .ZN(n[(i + 1) % N_STAGES]));
     end
   endgenerate
-  // buffered tap: the ring node only sees one inverter input, and the net that leaves the ring
-  // (osc) can be repaired by the resizer without touching the ring cells
+  // buffered tap (idles at 0, like the other rings)
   (* keep *) gf180mcu_fd_sc_mcu7t5v0__inv_1 u_tap (.I(n[2]), .ZN(osc));
   wire _unused_p = &{HALF_PS[0], 1'b0};
 endmodule
 
-module opl_ro_nor #(parameter N_STAGES = 14, parameter HALF_PS = 6000) (   // N_STAGES even
+module opl_ro_goai33 #(parameter N_STAGES = 15, parameter HALF_PS = 6000) (   // N_STAGES odd
     input  wire en,
     output wire osc
 );
-  wire [N_STAGES:0] n;
-  (* keep *) gf180mcu_fd_sc_mcu7t5v0__nand2_1 u_en (.A1(en), .A2(n[N_STAGES]), .ZN(n[0]));
+  wire [N_STAGES-1:0] n;
+  wire en_a, en_d, en_b;
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4  u_bufa (.I(en),   .Z(en_a));
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__dlyc_1 u_dly  (.I(en_a), .Z(en_d));
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_4  u_bufb (.I(en_d), .Z(en_b));
   genvar i;
   generate
     for (i = 0; i < N_STAGES; i = i + 1) begin : g_st
-      (* keep *) gf180mcu_fd_sc_mcu7t5v0__nor3_1 u_st (.A1(n[i]), .A2(n[i]), .A3(n[i]), .ZN(n[i+1]));
+      (* keep *) gf180mcu_fd_sc_mcu7t5v0__oai33_1 u_st (
+          .A1(n[i]), .A2(n[i]), .A3(n[i]),
+          .B1((i % 2 == 0) ? en_a : en_b), .B2((i % 2 == 0) ? en_a : en_b), .B3((i % 2 == 0) ? en_a : en_b),
+          .ZN(n[(i + 1) % N_STAGES]));
     end
   endgenerate
-  // buffered tap: the ring node only sees one inverter input, and the net that leaves the ring
-  // (osc) can be repaired by the resizer without touching the ring cells
   (* keep *) gf180mcu_fd_sc_mcu7t5v0__inv_1 u_tap (.I(n[2]), .ZN(osc));
   wire _unused_p = &{HALF_PS[0], 1'b0};
 endmodule
@@ -551,12 +568,12 @@ module opl_ro_inv #(parameter N_STAGES = 34, parameter HALF_PS = 5000) (
   opl_ro_model #(.HALF_PS(HALF_PS)) m (.en(en), .osc(osc));
 endmodule
 
-module opl_ro_nand #(parameter N_STAGES = 26, parameter HALF_PS = 5500) (
+module opl_ro_gnand3 #(parameter N_STAGES = 27, parameter HALF_PS = 5500) (
     input wire en, output wire osc);
   opl_ro_model #(.HALF_PS(HALF_PS)) m (.en(en), .osc(osc));
 endmodule
 
-module opl_ro_nor #(parameter N_STAGES = 14, parameter HALF_PS = 6000) (
+module opl_ro_goai33 #(parameter N_STAGES = 15, parameter HALF_PS = 6000) (
     input wire en, output wire osc);
   opl_ro_model #(.HALF_PS(HALF_PS)) m (.en(en), .osc(osc));
 endmodule
