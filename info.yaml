@@ -3,7 +3,7 @@ project:
   title:        "Std-cell ring oscillator aging and PVT monitor"      # Project title
   author:       "Orlando Arturo Palma Leon"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "12 independently stressable ring-oscillator aging pairs in 4 sets that separate BTI from HCI, plus process rings and a shared counter"      # One line description of what your project does
+  description:  "12 independently stressable ring-oscillator aging pairs in 4 sets that separate BTI from HCI, process rings, a shared counter and a trimmed 40-50 MHz clock oscillator"      # One line description of what your project does
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
   clock_hz:     40000000       # Clock frequency in Hz (or 0 if not applicable)
 
@@ -29,7 +29,7 @@ pinout:
   ui[3]: "A[2] (address bit 2)"
   ui[4]: "WIN[0] (window 2^(8+2*WIN) / stress opcode bit 0)"
   ui[5]: "WIN[1] (window 2^(8+2*WIN) / stress opcode bit 1)"
-  ui[6]: "STRESS (rising edge executes a stress command)"
+  ui[6]: "STRESS (rising edge executes a stress or oscillator command)"
   ui[7]: "EXT_CLK (external clock, address 51)"
 
   # Outputs
@@ -49,8 +49,8 @@ pinout:
   uio[3]: "DONE output"
   uio[4]: "BUSY output"
   uio[5]: "OVERFLOW output"
-  uio[6]: "ANY_STRESS output (some pair is stressed)"
-  uio[7]: "PAIR_STRESS output (addressed pair is stressed)"
+  uio[6]: "OSC_OUT (trimmed clock oscillator, 40-50 MHz after trimming)"
+  uio[7]: "STATUS (addressed pair stressed, or oscillator running if A >= 32)"
 
 # Do not change!
 yaml_version: 6

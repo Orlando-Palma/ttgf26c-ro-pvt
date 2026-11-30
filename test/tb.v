@@ -22,6 +22,7 @@ module tb ();
   wire [7:0] uo_out;
   wire [7:0] uio_out;
   wire [7:0] uio_oe;
+  wire       osc_out = uio_out[6];   // clock oscillator output (edge triggers in test.py)
 `ifdef GL_TEST
   wire VPWR = 1'b1;
   wire VGND = 1'b0;

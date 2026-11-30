@@ -18,7 +18,8 @@
  *   A = 49    : ring R  - NAND2 + 14 nor3_1  (inputs tied, three stacked pMOS)
  *   A = 50    : ring D  - NAND2 + 6 dlyb_1   (delay cells)
  *   A = 51    : external clock on ui_in[7]
- *   A = 24..47, 52..63: nothing (the count must stay 0)
+ *   A = 24..47, 52..63: nothing (the count must stay 0); A >= 32 also addresses the oscillator
+ *                        in stress commands (see below)
  * Experiment set k = pairs {k, 4+k, 8+k}. In a gated NAND2 ring every stage is a NAND2 with the
  * enable on its bottom-nMOS input: when stopped, every node idles at 1, so the signal pMOS see
  * Vgs = 0 (no NBTI). The enable is released in two phases (even stages, then odd stages ~2 ns later)
@@ -32,6 +33,18 @@
  * Each pair has its own stress bit, so stressing one pair never touches the others. Commands are
  * accepted while no measurement is running (BUSY low). uio_out[7] shows the stress state of the
  * pair addressed by the last START or STRESS edge (a WIN = 00 command just selects a pair).
+ *
+ * Clock oscillator (independent of the monitor, output on uio_out[6]): a ring with a 5-bit trim
+ * code (binary-weighted or2_1 delay sections bypassed by mux2_1), divided by 2 for a 50 % duty
+ * cycle. Code 0 is the slowest (at most ~42 MHz in the fastest corner, ff -40 C 3.6 V); the user
+ * raises the code while measuring the output until it lands in 40-50 MHz. Commands use the same
+ * STRESS edge with A[5] = 1 (A = 32 + code):
+ *   01: load the code A[4:0] and start (only while stopped and with no pair under stress)
+ *   10: stop
+ * It never runs together with the monitor rings: it cannot start while a pair is stressed, and
+ * while it runs a START is ignored (except A = 51, the external clock, so the output can be looped
+ * back to ui_in[7] and counted) and a pair cannot be put under stress. It is stopped after reset.
+ * uio_out[7] shows the oscillator state instead of a pair state when the last address had A[5] = 1.
  *
  * Under LibreLane (which defines __librelane__ for lint and synthesis) and Yosys the rings are
  * explicit standard-cell instances. In plain RTL simulation they are replaced by ideal behavioural
@@ -78,8 +91,16 @@ module tt_um_orlando_palma_ro_pvt (
   reg  [2:0]  stress_sync;              // [1:0] synchronizer, [2] previous value
   reg         cmd_pend;                 // a stress command was latched into sel / win
 
+  // osc_en is also the asynchronous clear of the oscillator divider: the ring starts with it, and
+  // the first rising edge of the ring tap comes a full loop delay later (recovery met by design).
+  /* verilator lint_off SYNCASYNCNET */
+  reg         osc_en;                   // clock oscillator running (set by the commands below)
+  /* verilator lint_on SYNCASYNCNET */
+
   wire start_rise  = start_sync[1] & ~start_sync[2];
   wire stress_rise = stress_sync[1] & ~stress_sync[2];
+  // While the clock oscillator runs, no monitor ring may run: only the external clock is measured.
+  wire start_ok    = ~osc_en | (addr_in == 6'd51);
 
   always @(*) begin
     case (win)
@@ -109,7 +130,7 @@ module tt_um_orlando_palma_ro_pvt (
       cmd_pend    <= 1'b0;
       case (state)
         S_IDLE: begin
-          if (start_rise) begin
+          if (start_rise && start_ok) begin
             sel   <= addr_in;
             win   <= win_in;
             done  <= 1'b0;
@@ -155,26 +176,43 @@ module tt_um_orlando_palma_ro_pvt (
 
   wire busy = (state != S_IDLE);
 
-  // ------------------------------------------------------------------ stress commands
+  // ------------------------------------------------------------------ stress and oscillator commands
   reg  [NPAIRS-1:0] stress;             // one bit per aging pair
+  reg  [4:0]        osc_code;           // trim code of the clock oscillator (0 = slowest)
   wire [4:0]        pair_sel = sel[5:1];
   wire              pair_ok  = (pair_sel < 5'd12);   // NPAIRS
+  wire              osc_sel  = sel[5];               // A >= 32: oscillator command
+  wire              any_stress = |stress;
 
   always @(posedge clk) begin
     if (!rst_n) begin
-      stress <= {NPAIRS{1'b0}};
+      stress   <= {NPAIRS{1'b0}};
+      osc_en   <= 1'b0;
+      osc_code <= 5'd0;
     end else if (cmd_pend) begin
       case (win)
-        2'b01:   if (pair_ok) stress[pair_sel[3:0]] <= 1'b1;
-        2'b10:   if (pair_ok) stress[pair_sel[3:0]] <= 1'b0;
+        2'b01: begin
+          if (osc_sel) begin
+            if (!osc_en && !any_stress) begin     // the code only changes while stopped
+              osc_code <= sel[4:0];
+              osc_en   <= 1'b1;
+            end
+          end else if (pair_ok && !osc_en) begin
+            stress[pair_sel[3:0]] <= 1'b1;
+          end
+        end
+        2'b10: begin
+          if (osc_sel)      osc_en <= 1'b0;
+          else if (pair_ok) stress[pair_sel[3:0]] <= 1'b0;
+        end
         2'b11:   stress <= {NPAIRS{1'b0}};
         default: ;
       endcase
     end
   end
 
-  wire any_stress  = |stress;
-  wire addr_stress = pair_ok & stress[pair_sel[3:0]];   // pair addressed by the last START / STRESS
+  // uio_out[7]: pair addressed by the last START / STRESS, or the oscillator if A >= 32
+  wire addr_stress = osc_sel ? osc_en : (pair_ok & stress[pair_sel[3:0]]);
 
   // ------------------------------------------------------------------ oscillators
   wire sel_n = (sel == 6'd48);
@@ -211,6 +249,17 @@ module tt_um_orlando_palma_ro_pvt (
   opl_ro_nand #(.N_STAGES(26), .HALF_PS(2600)) u_ro_n (.en(ren & sel_n), .osc(osc_n));
   opl_ro_nor  #(.N_STAGES(14), .HALF_PS(2700)) u_ro_r (.en(ren & sel_r), .osc(osc_r));
   opl_ro_dly  #(.N_STAGES(6),  .HALF_PS(2800)) u_ro_d (.en(ren & sel_d), .osc(osc_d));
+
+  // Clock oscillator: separate ring, never multiplexed into the counter. The divider toggles on each
+  // rising edge of the ring, so the output has a 50 % duty cycle; it is held at 0 while stopped.
+  wire osc_ring;
+  reg  osc_q;
+  opl_dco #(.HALF0_PS(2030), .HALFU_PS(260)) u_ro_osc (.en(osc_en), .code(osc_code), .osc(osc_ring));
+
+  always @(posedge osc_ring or negedge osc_en) begin
+    if (!osc_en) osc_q <= 1'b0;
+    else         osc_q <= ~osc_q;
+  end
 
   // Counted signal: only the selected source, only inside the window.
   wire cnt_src = run & ((|pair_out) | (osc_n & sel_n) | (osc_r & sel_r) |
@@ -285,7 +334,7 @@ module tt_um_orlando_palma_ro_pvt (
   end
 
   assign uo_out  = uo_q;
-  assign uio_out = {addr_stress_q, any_stress, ovf, busy, done, 3'b000};
+  assign uio_out = {addr_stress_q, osc_q, ovf, busy, done, 3'b000};
   assign uio_oe  = 8'b1111_1000;        // uio[2:0] inputs, uio[7:3] outputs
 
   // List all unused inputs to prevent warnings
@@ -447,6 +496,35 @@ module opl_ro_gnand #(parameter N_STAGES = 35, parameter HALF_PS = 5000) (   // 
   wire _unused_p = &{HALF_PS[0], 1'b0};
 endmodule
 
+// Trimmed clock oscillator: NAND2 enable, then five binary-weighted sections of 1, 2, 4, 8 and 16
+// or2_1 (inputs tied, about 0.26 ns each at 25 C, 3.3 V). Section i is in the loop when code[i] = 0
+// (mux2_1 input I0) and bypassed when code[i] = 1 (I1), so code 0 is the slowest setting and code 31
+// the fastest; every section uses the same cell, so the weights track over PVT. The loop has a single
+// inversion (the NAND2): stopped, every node idles at 1, and enabling launches one wavefront. The tap
+// is a buffer on the feedback node, so its first rising edge comes a full loop delay after enable.
+module opl_dco #(parameter HALF0_PS = 2030, parameter HALFU_PS = 260) (
+    input  wire       en,
+    input  wire [4:0] code,
+    output wire       osc
+);
+  wire [5:0] x;                         // x[0] = NAND output, x[5] = feedback
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__nand2_1 u_en (.A1(x[5]), .A2(en), .ZN(x[0]));
+  genvar i, j;
+  generate
+    for (i = 0; i < 5; i = i + 1) begin : g_sec
+      localparam integer W = 1 << i;
+      wire [W:0] c;
+      assign c[0] = x[i];
+      for (j = 0; j < W; j = j + 1) begin : g_d
+        (* keep *) gf180mcu_fd_sc_mcu7t5v0__or2_1 u_d (.A1(c[j]), .A2(c[j]), .Z(c[j+1]));
+      end
+      (* keep *) gf180mcu_fd_sc_mcu7t5v0__mux2_1 u_mux (.I0(c[W]), .I1(x[i]), .S(code[i]), .Z(x[i+1]));
+    end
+  endgenerate
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__buf_1 u_tap (.I(x[5]), .Z(osc));
+  wire _unused_p = &{HALF0_PS[0], HALFU_PS[0], 1'b0};
+endmodule
+
 `else
 
 // ---------------------------------------------------------------------- simulation models
@@ -491,6 +569,24 @@ endmodule
 module opl_ro_gnand #(parameter N_STAGES = 35, parameter HALF_PS = 5000) (
     input wire en, output wire osc);
   opl_ro_model #(.HALF_PS(HALF_PS)) m (.en(en), .osc(osc));
+endmodule
+
+// Trimmed clock oscillator: half period of the ring = HALF0_PS + (31 - code) * HALFU_PS
+// (typical-corner values from the transistor-level simulation). Idles at 1 while stopped.
+module opl_dco #(parameter HALF0_PS = 2030, parameter HALFU_PS = 260) (
+    input  wire       en,
+    input  wire [4:0] code,
+    output reg        osc
+);
+  initial osc = 1'b1;
+  always begin
+    if (en === 1'b1) begin
+      #((HALF0_PS + (31 - code) * HALFU_PS) / 1000.0) osc = ~osc;
+    end else begin
+      osc = 1'b1;
+      @(en);
+    end
+  end
 endmodule
 
 `endif

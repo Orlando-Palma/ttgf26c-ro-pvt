@@ -5,11 +5,13 @@
 # on the RTL (make) and on the post-layout netlist (make GATES=yes, the gl_test job).
 # The ring oscillators are exercised only in RTL simulation, where they are ideal models; in the
 # gate-level netlist they are real standard-cell loops with zero delay, so they are never enabled
-# there and the counter is tested through the external clock input instead.
+# there and the counter is tested through the external clock input instead. The same holds for
+# the clock oscillator on uio_out[6]: it is started only in RTL simulation.
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, Timer
+from cocotb.triggers import ClockCycles, Timer, RisingEdge, FallingEdge, First
+from cocotb.utils import get_sim_time
 
 CLK_NS = 25                      # 40 MHz, as in src/config.json
 WINDOW_NS = 256 * CLK_NS         # WIN = 0
@@ -19,6 +21,13 @@ SEG = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07,
 NPAIRS = 12                      # pairs 0-3 inverter, 4-7 gated 35-stage, 8-11 gated 71-stage
 ADDR_N, ADDR_R, ADDR_D, ADDR_EXT = 48, 49, 50, 51
 OP_SET, OP_CLEAR, OP_CLEAR_ALL = 0b01, 0b10, 0b11
+OSC_BASE = 32                    # oscillator commands: A = 32 + code (01 load and start, 10 stop)
+OSC_HALF0_PS, OSC_HALFU_PS = 2030, 260   # RTL model of the oscillator (opl_dco in src/project.v)
+
+
+def osc_period_ns(code):
+    """Output period of the oscillator model: ring half period x 4 (the output divides by 2)."""
+    return 4 * (OSC_HALF0_PS + (31 - code) * OSC_HALFU_PS) / 1000
 
 
 def ring_half_ns(addr):
@@ -131,11 +140,33 @@ async def stress_cmd(dut, inp, addr, op):
 
 
 async def stress_state(dut, inp, pair):
-    """(any pair stressed, addressed pair stressed) from uio_out[6] and uio_out[7].
-    A no-op stress command (WIN = 00) selects the pair whose state uio_out[7] shows."""
+    """Stress state of a pair from uio_out[7]. A no-op stress command (WIN = 00) selects the
+    pair whose state uio_out[7] shows."""
     await stress_cmd(dut, inp, 2 * pair, 0b00)
-    v = uio(dut)
-    return (v >> 6) & 1, (v >> 7) & 1
+    return (uio(dut) >> 7) & 1
+
+
+async def osc_state(dut, inp):
+    """Oscillator running flag: uio_out[7] after a no-op command to an oscillator address."""
+    await stress_cmd(dut, inp, OSC_BASE, 0b00)
+    return (uio(dut) >> 7) & 1
+
+
+async def osc_measure(dut, periods=8, timeout_ns=2000):
+    """Mean period (ns) and duty cycle of uio_out[6], or None if it does not toggle."""
+    rises, falls = [], []
+    for _ in range(periods + 1):
+        tmo = Timer(timeout_ns, unit="ns")
+        if await First(RisingEdge(dut.osc_out), tmo) is tmo:
+            return None
+        rises.append(get_sim_time(unit="ns"))
+        if len(rises) == 1:
+            tmo = Timer(timeout_ns, unit="ns")
+            if await First(FallingEdge(dut.osc_out), tmo) is tmo:
+                return None
+            falls.append(get_sim_time(unit="ns"))
+    period = (rises[-1] - rises[0]) / periods
+    return period, (falls[0] - rises[0]) / (rises[1] - rises[0])
 
 
 @cocotb.test()
@@ -227,18 +258,15 @@ async def test_independent_stress(dut):
     async def stressed_pairs():
         out = set()
         for p in range(NPAIRS):
-            _, this_s = await stress_state(dut, inp, p)
-            if this_s:
+            if await stress_state(dut, inp, p):
                 out.add(p)
-        any_s, _ = await stress_state(dut, inp, 0)
-        assert any_s == (1 if out else 0)
         return out
 
     assert await stressed_pairs() == set()
     await stress_cmd(dut, inp, 2 * 3, OP_SET)          # pair 3 (reference address)
     await stress_cmd(dut, inp, 2 * 10 + 1, OP_SET)     # pair 10 (stressable address)
     await stress_cmd(dut, inp, 2 * 11, 0b00)           # no-op
-    await stress_cmd(dut, inp, ADDR_N, OP_SET)         # not a pair: ignored
+    await stress_cmd(dut, inp, ADDR_N, OP_SET)         # not a pair (oscillator address): refused, pairs stressed
     await stress_cmd(dut, inp, 2 * 15, OP_SET)         # empty address (pair 15 does not exist): ignored
     assert await stressed_pairs() == {3, 10}
 
@@ -255,3 +283,78 @@ async def test_independent_stress(dut):
     assert await stressed_pairs() == {0, 10, 11}
     await stress_cmd(dut, inp, 0, OP_CLEAR_ALL)
     assert await stressed_pairs() == set()
+
+
+@cocotb.test()
+async def test_oscillator_stopped_after_reset(dut):
+    """RTL and gate level: the clock oscillator is stopped after reset and a stop command is harmless."""
+    inp = await reset(dut)
+    assert await osc_measure(dut, 2, 1000) is None
+    assert (uio(dut) >> 6) & 1 == 0
+    assert await osc_state(dut, inp) == 0
+    await stress_cmd(dut, inp, OSC_BASE, OP_CLEAR)
+    assert await osc_measure(dut, 2, 500) is None
+    assert await osc_state(dut, inp) == 0
+
+
+@cocotb.test()
+async def test_oscillator(dut):
+    """RTL only: trim code, start and stop, 50 % duty cycle, and the interlock with the monitor."""
+    if is_gate_level(dut):
+        dut._log.info("gate-level netlist: the oscillator is not started in simulation, test skipped")
+        return
+    inp = await reset(dut)
+
+    async def check_running(code):
+        m = await osc_measure(dut)
+        assert m is not None, f"oscillator should run with code {code}"
+        period, duty = m
+        dut._log.info(f"code {code}: period {period:.3f} ns (model {osc_period_ns(code):.3f}), duty {duty:.3f}")
+        assert abs(period - osc_period_ns(code)) < 0.01
+        assert abs(duty - 0.5) < 0.01
+
+    # load a code and start
+    await stress_cmd(dut, inp, OSC_BASE + 17, OP_SET)
+    await check_running(17)
+    assert await osc_state(dut, inp) == 1
+    # a new code is not accepted while running
+    await stress_cmd(dut, inp, OSC_BASE + 3, OP_SET)
+    await check_running(17)
+
+    # interlock: while it runs, a ring measurement and a stress command are ignored
+    inp.set_addr(0)
+    inp.set_ui(4, 2, 0)
+    inp.set_ui(0, 1, 1)
+    await ClockCycles(dut.clk, 4)
+    inp.set_ui(0, 1, 0)
+    await ClockCycles(dut.clk, 20)
+    assert (uio(dut) >> 4) & 1 == 0 and (uio(dut) >> 3) & 1 == 0, "START of a ring must be ignored"
+    await stress_cmd(dut, inp, 2 * 2, OP_SET)
+    assert await stress_state(dut, inp, 2) == 0, "stress must be refused while the oscillator runs"
+    # ... but the external clock can be measured (output looped back to ui_in[7] for calibration)
+    stop = [False]
+    cocotb.start_soon(ext_clock(inp, 2 * CLK_NS, stop))
+    count, ovf = await measure(dut, inp, ADDR_EXT, 0)
+    stop[0] = True
+    assert abs(count - 64) <= 1 and ovf == 0
+    await check_running(17)
+
+    # stop: the output stays at 0
+    await stress_cmd(dut, inp, OSC_BASE, OP_CLEAR)
+    assert await osc_measure(dut, 2, 1000) is None
+    assert (uio(dut) >> 6) & 1 == 0
+    assert await osc_state(dut, inp) == 0
+
+    # with a pair under stress the oscillator does not start
+    await stress_cmd(dut, inp, 2 * 5, OP_SET)
+    await stress_cmd(dut, inp, OSC_BASE + 31, OP_SET)
+    assert await osc_measure(dut, 2, 1000) is None
+    assert await osc_state(dut, inp) == 0
+    await stress_cmd(dut, inp, 0, OP_CLEAR_ALL)
+
+    # fastest and slowest codes
+    for code in (31, 0):
+        await stress_cmd(dut, inp, OSC_BASE + code, OP_SET)
+        await check_running(code)
+        await stress_cmd(dut, inp, OSC_BASE, OP_CLEAR)
+    assert await osc_measure(dut, 2, 1000) is None
