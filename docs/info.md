@@ -16,7 +16,7 @@ This project is an on-chip aging and PVT test structure built only from GF180MCU
   - a **gated NAND2 pair** (35 stages) whose stopped reference carries no BTI stress on the devices that set its delay;
   - a **gated NAND2 pair with twice the stages** (71 stages, half the frequency): same devices and duty cycle, half the switching rate.
   Comparing the two gated pairs separates bias temperature instability (BTI) from hot-carrier degradation (HCI).
-- **Three rings of other cell types** (NAND2, NOR3, delay cells) for process and temperature studies.
+- **Three rings of other cell types** for process and temperature studies: N (NAND3) and R (OAI33) are gated so that they do not age while stopped; D uses delay cells.
 - **A trimmed clock oscillator** on `uio[6]` that feeds an external project with 40 to 50 MHz. It is independent of the monitor and never runs together with its rings (see Clock oscillator).
 
 A shared counter turns the selected ring's frequency into a number that can be read on the demo board. This is the fully digital, silicon counterpart of the author's open notebook *Separating temperature from supply with two ring oscillators in GF180MCU* (IEEE SSCS Code-a-Chip, ISSCC 2027).
@@ -32,8 +32,8 @@ A six-bit address A = {`uio[2:0]`, `ui[3:1]`} is sampled on the rising edge of `
 | 0 to 7 | pairs 0 to 3: inverter rings | NAND2 enable + 34 `inv_1` each |
 | 8 to 15 | pairs 4 to 7: gated NAND2 rings | 35 `nand2_1`, enable on every stage |
 | 16 to 23 | pairs 8 to 11: gated NAND2 rings, f/2 | 71 `nand2_1`, enable on every stage |
-| 48 | ring N | NAND2 + 26 `nand2_1` (inputs tied): two stacked nMOS per stage |
-| 49 | ring R | NAND2 + 14 `nor3_1` (inputs tied): three stacked pMOS per stage |
+| 48 | ring N | 27 `nand3_1`, gated (A1 = A2 = signal): two stacked signal nMOS per stage |
+| 49 | ring R | 15 `oai33_1`, gated (A1 to A3 = signal): three stacked signal pMOS per stage |
 | 50 | ring D | NAND2 + 6 `dlyb_1`: delay cells |
 | 51 | external clock on `ui[7]` | tests and calibrates the counter |
 | 24 to 47, 52 to 63 | nothing | the count must stay 0 (self-test) |
@@ -52,24 +52,43 @@ Simulated sensitivity of the 35-stage ring (typical, 25 C, 3.3 V), per 10 mV of 
 
 Released all at once, a ring whose nodes all idle at 1 starts with every stage switching together and can lock into a harmonic: in simulation, 7 of 20 Monte Carlo samples stayed at about three times the fundamental. The enable is therefore released in two phases: even stages first (a `buf_4`), odd stages about 1 to 3 ns later (through a `dlyc_1`). With an odd number of stages this leaves a single stage ready to switch, so the ring starts with one wavefront. Long rings split each phase over two chained `buf_4` to respect the 0.2 pF max-capacitance limit.
 
-Checked on the final layout (with the clock oscillator) at transistor level, with the extracted RC of every net of the ring (pairs 4 and 8, both copies; ff, typical, ss, fs, sf corners plus 32 Monte Carlo samples of local mismatch in ff): the odd-stage enable reaches its first stage at least 0.67 ns after the last even-stage enable (0.91 ns in the short rings), and every ring locked to its fundamental mode within 2.4 to 5.6 ns of the enable, well inside the 75 ns that the ring runs before the counting window opens.
+Checked on the final layout (with the clock oscillator and the gated N and R) at transistor level, with the extracted RC of every net of the ring (pairs 4 and 8, both copies; ff, typical, ss, fs, sf corners plus 32 Monte Carlo samples of local mismatch in ff): the odd-stage enable reaches its first stage at least 0.67 ns after the last even-stage enable (0.91 ns in the short rings), and every ring locked to its fundamental mode within 2.4 to 5.7 ns of the enable, well inside the 75 ns that the ring runs before the counting window opens.
+
+### Gated rings N and R
+
+A stopped static ring holds its nodes at 1, 0, 1, 0..., so half of its pMOS sit at V_GS = -3.3 V whenever the chip is powered, including during an aging experiment. In simulation, 10 mV of that DC NBTI slows a tied-NAND2 ring by 0.117 %, a tied-NOR3 ring by 0.177 % and the delay ring by 0.107 %, which shifts the N + R estimate by -1.0 C and -11.5 mV. A second, reference copy would not help: it would age the same way.
+
+N and R are therefore gated like the NAND2 pairs: with the enable low, every stage forces its output to 1.
+
+- **N:** 27 `nand3_1`, signal on A1 and A2 (two stacked signal nMOS, as in a tied NAND2) and enable on A3 (bottom nMOS).
+- **R:** 15 `oai33_1`, signal on A1 to A3 (three stacked signal pMOS, as in a tied NOR3, with their nMOS in parallel) and enable on B1 to B3 (three parallel nMOS at the bottom; the B pMOS stack holds the output at 1 while stopped).
+
+Stopped (simulated), every node sits at 1: the signal pMOS at V_GS = 0, the signal nMOS at about 0.82 to 0.85 V (their source floats up to about 2.45 V), and the enable pMOS at -3.3 V, but these are off while the ring runs.
+
+**Choice of cells.** With `oai31_1` (a single enable nMOS in series), R loses part of its pMOS dominance and separating temperature from supply gets worse: the condition number of N + R in sf rises from 166 to 322. With the three parallel enable nMOS of `oai33_1`, R's supply sensitivity rises more than its temperature coefficient, and conditioning improves in every corner (see Process and temperature): N + R goes from 33 / 166 (typical / worst corner) to 22 / 54, and R + D from 64 / 84 to 32 / 38. The cost is about 590 um2 (utilization 64.2 % to 65.3 %) and lower frequencies, which also means fewer counts per window.
+
+**Start-up.** Two-phase release as in the NAND2 pairs (`buf_4`, `dlyc_1`, `buf_4`). On the final layout, at transistor level with the extracted RC of every ring net (ff, typical, ss, fs and sf, plus 8 Monte Carlo samples of local mismatch in ff per ring), the odd-stage enable reaches its first stage 0.88 to 2.99 ns after the last even-stage enable, and both rings lock to their fundamental mode within 2.4 to 5.5 ns.
+
+**Slow edges in R.** Its three stacked pMOS make R's rising edges slow. Static timing flags its ring nodes at ss, 125 C, 3.0 V (4.5 to 5.3 ns against the flow's 3 ns limit, on a loop that STA has to break). In the transistor-level simulation with the extracted RC (max corner) they swing rail to rail, with 10-90 % rise times of 2.5 to 3.0 ns and fall times of 0.6 to 0.7 ns, and the path to the counter counts every edge (see Ring-to-counter path).
+
+**Ring D** cannot be gated (`dlyb_1` has a single input) and still ages while stopped: 10 mV of its DC NBTI shifts the R + D estimate by +3.2 C and +20 mV. With N + R free of that drift, the difference between D's count and the value predicted from the N + R temperature and supply estimate tracks D's own aging.
 
 ### Frequencies
 
-Simulated in ngspice with the cells' CDL netlists and the GF180MCU device models (`nfet_05v0` / `pfet_05v0`). The inverter, N, R and D rings use the mean wiring capacitance per node of the final layout; the gated rings use the full extracted RC of pairs 4 and 8.
+Simulated in ngspice with the cells' CDL netlists and the GF180MCU device models (`nfet_05v0` / `pfet_05v0`). The inverter rings use the mean wiring capacitance per node of the layout; the gated rings (pairs 4 and 8, N and R) and D use the full extracted RC of the final layout.
 
 | Ring | typical, 25 C, 3.3 V (MHz) | ss, 125 C, 3.0 V (MHz) | ff, -40 C, 3.6 V (MHz) |
 |---|---|---|---|
 | inverter pairs (A = 0 to 7) | 176 | 93 | 288 |
-| gated pairs, 35 stages (A = 8 to 15) | 127 to 128 | 65 | 215 to 216 |
-| gated pairs, 71 stages (A = 16 to 23) | 62 to 63 | 32 | 106 |
-| N (A = 48) | 141 | 73 | 235 |
-| R (A = 49) | 127 | 63 | 223 |
-| D (A = 50) | 116 | 60 | 198 |
+| gated pairs, 35 stages (A = 8 to 15) | 124 to 126 | 63 to 64 | 210 to 214 |
+| gated pairs, 71 stages (A = 16 to 23) | 63 to 65 | 32 to 33 | 106 to 109 |
+| N (A = 48) | 106 | 53 | 182 |
+| R (A = 49) | 92 | 44 | 169 |
+| D (A = 50) | 116 | 59 | 198 |
 
-In the final layout the two copies of pairs 4 and 8 differ by 0.4 to 1.0 % because their wiring differs (r(0) removes it); in the previous layout it reached 6 %. k = f_short / f_long is 2.02 to 2.06. Temperature and supply sensitivities of the inverter, N, R and D rings are in *Process and temperature*.
+In the final layout the two copies of pairs 4 and 8 differ by 1.9 to 3.4 % because their wiring differs (0.4 to 1.0 % in the previous layout, 6 % in the one before); r(0) removes it. k = f_short / f_long is 2.02 between the stressable copies, which is the k the method uses (1.90 to 1.93 between the references); measure it on each chip (step 5 of How to test). Temperature and supply sensitivities of the inverter, N, R and D rings are in *Process and temperature*.
 
-**Ring-to-counter path.** Static timing analysis does not cover the asynchronous path from the rings to the first counter flip-flop, so it was simulated at transistor level on the final layout (with the clock oscillator): for each of the 27 addresses, the cells that the logic routes the selected ring through (4 or 5 levels of the selection multiplexer), the first two counter stages and their loads, with the extracted RC of every net carrying the ring signal (min, nom or max SPEF), in the ff, fs and sf corners at -40 C and 3.6 V, typical, and ss at 125 C and 3.0 V. All 135 cases count every edge. The shortest high or low phase at the flip-flop clock pin is 1.67 ns (ff), against a minimum pulse width of 0.69 to 0.81 ns at typical, and the duty cycle stays between 48 and 54 %. On the same netlist, each of the 63 addresses other than 51 passes only its own ring to the counter (none for the empty ones).
+**Ring-to-counter path.** Static timing analysis does not cover the asynchronous path from the rings to the first counter flip-flop, so it was simulated at transistor level on the final layout (with the clock oscillator and the gated N and R): for each of the 27 addresses, the cells that the logic routes the selected ring through (4 or 5 levels of the selection multiplexer), the first two counter stages and their loads, with the extracted RC of every net carrying the ring signal (min, nom or max SPEF), in the ff, fs and sf corners at -40 C and 3.6 V, typical, and ss at 125 C and 3.0 V. All 135 cases count every edge. The shortest high or low phase at the flip-flop clock pin is 1.67 ns (ff), against a minimum pulse width of 0.69 to 0.81 ns at typical, and the duty cycle stays between 46 and 54 %. On the same netlist, each of the 63 addresses other than 51 passes only its own ring to the counter (none for the empty ones).
 
 ### Measurement
 
@@ -84,7 +103,7 @@ The oscillator frequency is
 where N is the count. The design is timed for f_clk = 40 MHz in every corner (setup slack +3.8 ns at ss, 125 C, 3.0 V), and any lower clock also works. At 40 MHz the windows are 6.4 us, 25.6 us, 102 us and 410 us.
 
 - **WIN = 2 (102 us):** about 18,000 counts for an inverter ring, 13,000 for a short gated ring and 6,600 for a long one at room temperature; never overflows.
-- **WIN = 3 (410 us):** about 73,000, 52,000 and 26,500 counts. The inverter rings (and N, R, D) overflow at room temperature; every ring stays below 320 MHz, so the true count is N = count + 65,536 * OVERFLOW without ambiguity.
+- **WIN = 3 (410 us):** about 73,000, 51,000 and 26,000 counts. The inverter rings overflow at room temperature, and N, R and D in the fast corners or in the cold; every ring stays below 320 MHz, so the true count is N = count + 65,536 * OVERFLOW without ambiguity.
 
 The gating of the window can add or drop one edge.
 
@@ -200,38 +219,40 @@ B collects the AC NBTI of the signal pMOS, the AC PBTI of the signal nMOS and th
 
 **Precision (estimated).** Counting adds about 0.01 mV equivalent after averaging 100 readings at WIN = 3. The dominant term is the spread of the aging itself between pairs, estimated at 3 to 10 % of the signal. For a total shift of about 5 mV, one set gives H and B with about 0.5 to 0.7 mV (1 sigma); averaging sets improves it.
 
-**Placement.** The placer does not keep the two copies of a pair together: in the final layout their centres are 8 to 277 um apart. Static gradients are removed by r(0). Dynamic gradients come from the self-heating and IR drop of the stressed rings: about 0.04 C and a few tenths of a mV on and next to a running ring, a step of about 0.2 to 0.5 mV equivalent when a stress starts or stops. Keep the set of stressed rings constant during an experiment, and take a fresh r(0+) within a second after any change.
+**Placement.** The placer does not keep the two copies of a pair together: in the final layout their centres are 25 to 288 um apart. Static gradients are removed by r(0). Dynamic gradients come from the self-heating and IR drop of the stressed rings: about 0.04 C and a few tenths of a mV on and next to a running ring, a step of about 0.2 to 0.5 mV equivalent when a stress starts or stops. Keep the set of stressed rings constant during an experiment, and take a fresh r(0+) within a second after any change.
 
 **Recovery.** BTI partly recovers once the stress is removed; HCI does not. Measure the stressable ring while its pair is still stressed, since it is running anyway, and the reference immediately after. After a gated pair is stopped, its running copy idles without BTI stress, so its recovery is clean.
 
 ### Process and temperature
 
-The rings N, R and D load nMOS and pMOS differently. With the layout capacitances, the process skew p = ln f_R - ln f_N moves by -9.3 % in the fs corner and +10.2 % in sf (+2.7 % in ff, -2.2 % in ss), while the mean of ln f_N and ln f_R moves by +28 % in ff and -34 % in ss. Every cell type slows down with temperature and speeds up with supply in almost the same proportion, so separating temperature from supply is ill-conditioned with standard cells alone.
+The rings N, R and D load nMOS and pMOS differently. On the final layout, the process skew p = ln f_R - ln f_N moves by -9.8 % in the fs corner and +11.2 % in sf (+4.2 % in ff, -3.8 % in ss), while the mean of ln f_N and ln f_R moves by +29 % in ff and -35 % in ss. Every cell type slows down with temperature and speeds up with supply in almost the same proportion, so separating temperature from supply is ill-conditioned with standard cells alone.
 
-Sensitivities simulated at every corner (25 C, 3.3 V, layout wiring capacitance):
+Sensitivities simulated at every corner (25 C, 3.3 V; N, R and D with the full extracted RC of the final layout, the aging ring with the layout wiring capacitance per node):
 
 | Ring | TC (%/C), all corners | S_V (%/V), all corners |
 |---|---|---|
 | Aging (inv) | -0.219 to -0.224 | 25.7 to 36.0 |
-| N | -0.244 to -0.253 | 27.3 to 36.3 |
-| R | -0.254 to -0.259 | 32.6 to 42.7 |
-| D | -0.243 to -0.250 | 29.0 to 38.8 |
+| N (gated `nand3_1`) | -0.256 to -0.263 | 28.9 to 38.1 |
+| R (gated `oai33_1`) | -0.255 to -0.262 | 35.1 to 46.5 |
+| D | -0.243 to -0.250 | 29.1 to 38.8 |
 
 Condition number of the temperature/supply matrix of each pair (scaled to 165 C and 0.66 V):
 
 | Pair | typical | ff | ss | fs | sf |
 |---|---|---|---|---|---|
-| N + R | 33 | 34 | 37 | 21 | 166 |
-| R + D | 64 | 74 | 71 | 68 | 84 |
-| N + D | 68 | 62 | 77 | 31 | 172 |
-| inv + N | 54 | 79 | 47 | 34 | 162 |
+| N + R | 22 | 24 | 23 | 16 | 54 |
+| R + D | 32 | 35 | 32 | 33 | 38 |
+| N + D | 77 | 74 | 75 | 30 | 124 |
+| inv + N | 62 | 105 | 49 | 34 | 324 |
 
-- **Best pair:** N + R in four of the five corners. In sf it degrades to 166, while R + D stays between 64 and 84 everywhere. Since p identifies the corner of each chip, use N + R unless p reads clearly toward sf, and R + D in that case. After a per-chip supply trim, z = ln(f_N) - (S_V,N / S_V,R) ln(f_R) keeps a temperature coefficient of about -0.034 %/C at typical, 13 % of a single ring's.
-- **Calibrate each chip:** the sensitivity matrix shifts with the corner. Using the typical matrix on an sf chip, N + R reads a 25 C step as 19.8 C and a 100 mV supply step as -8 C of temperature. R + D is more robust (temperature gain -17 % to +3.5 %, cross-talk under 3 C per 100 mV), but not enough to skip calibration. Measure each chip at two temperatures and two supplies (three points minimum) and fit its own matrix.
-- **Resolution:** one count at `WIN` = 2 is worth at most 0.39 C and 2.9 mV with N + R (0.86 C and 6.1 mV with R + D). `WIN` = 3 with the overflow correction is four times finer.
-- **Mismatch:** 80-sample Monte Carlo of local mismatch at typical gives sigma(ln f) = 0.13 % (aging ring), 0.11 % (N), 0.17 % (R) and 0.23 % (D). The process skew then has sigma = 0.21 %, about 1/95 of the fs-to-sf separation, so one copy of N, R and D is enough to classify the corner. Without per-chip calibration, mismatch alone would look like sigma = 5.5 C with N + R, but it is static and the calibration above removes it, together with the larger corner error. Extra copies would only average the smaller of the two errors.
+With the previous, ungated N (tied `nand2_1`) and R (tied `nor3_1`), N + R was 33 / 34 / 37 / 21 / 166 and R + D 64 / 74 / 71 / 68 / 84.
+
+- **Best pair:** N + R in four of the five corners (16 to 24). In sf it rises to 54, while R + D stays between 32 and 38 everywhere. Since p identifies the corner of each chip, use N + R unless p reads clearly toward sf, and R + D in that case. N + R is also the pair that does not drift while the chip sits powered. After a per-chip supply trim, z = ln(f_N) - (S_V,N / S_V,R) ln(f_R) keeps a temperature coefficient of about -0.049 %/C at typical, 19 % of a single ring's.
+- **Calibrate each chip:** the sensitivity matrix shifts with the corner. Using the typical matrix on an sf chip, N + R reads a 25 C step as 21.1 C and a 100 mV supply step as -6 C of temperature (fs: +4.7 C). R + D is more robust (temperature gain -15 % to +5 %, cross-talk under 1.9 C per 100 mV), but not enough to skip calibration. Measure each chip at two temperatures and two supplies (three points minimum) and fit its own matrix.
+- **Resolution:** one count at `WIN` = 2 is worth at most 0.36 C and 2.6 mV with N + R at typical, 0.88 C and 6.3 mV in sf (R + D: 0.51 C and 3.5 mV at typical, at most 0.78 C and 4.7 mV). `WIN` = 3 with the overflow correction is four times finer.
+- **Mismatch:** Monte Carlo of local mismatch at typical gives sigma(ln f) = 0.13 % (aging ring), 0.11 % (N), 0.15 % (R) and 0.23 % (D) (80 samples; 40 for the gated N and R). The process skew then has sigma = 0.18 %, about 1/114 of the fs-to-sf separation, so one copy of N, R and D is enough to classify the corner. Without per-chip calibration, mismatch alone would look like sigma = 3.3 C with N + R, but it is static and the calibration above removes it, together with the larger corner error. Extra copies would only average the smaller of the two errors.
 - **Aging pairs:** the two copies of a pair differ by sigma = 0.19 % at time zero, equivalent to about 7 mV of AC NBTI. r(0) removes it.
-- **Harmonic mode:** a ring started from an arbitrary state can lock into a mode with three pulses circulating, at about three times its frequency. The inverter, N, R and D rings always start from their alternating stopped state (fundamental mode in all 320 simulated Monte Carlo samples); the gated rings use the two-phase release described above. A count about three times the expected one would point to a harmonic; measure again.
+- **Harmonic mode:** a ring started from an arbitrary state can lock into a mode with three pulses circulating, at about three times its frequency. The inverter and D rings always start from their alternating stopped state (fundamental mode in all simulated Monte Carlo samples); the gated rings, N and R included, use the two-phase release described above. A count about three times the expected one would point to a harmonic; measure again.
 
 ## How to test
 
