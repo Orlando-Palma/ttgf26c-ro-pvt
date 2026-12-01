@@ -313,4 +313,12 @@ You need the Tiny Tapeout demo board and TT Commander. Values below assume a 40 
 
 ## External hardware
 
-None required. The demo board and TT Commander are enough. A known external clock on `ui[7]` and a thermocouple with a heat source are optional, for calibration and temperature experiments. To calibrate the clock oscillator, a jumper from `uio[6]` to `ui[7]` (or a frequency counter or oscilloscope on `uio[6]`); the external project connects to `uio[6]` and ground.
+Required: the Tiny Tapeout demo board with the TTGF26c chip and a computer running TT Commander. The demo board provides an RP2040, USB-C, input DIP switches, a 7-segment display and PMOD headers. TT Commander selects the project, sets the 40 MHz clock and reset, drives the inputs (including `uio[2:0]`) and reads the outputs. The on-board 7-segment display shows the count nibble by nibble.
+
+Optional:
+- a known clock on `ui[7]` (RP2040 PWM output or a signal generator), to check the counter;
+- a jumper from `uio[6]` to `ui[7]`, or a frequency counter or oscilloscope on `uio[6]`, to calibrate the clock oscillator;
+- the external project's clock input on `uio[6]` and ground, with a short connection (about 20 pF, for example a PMOD);
+- a hot plate or heat gun and a thermocouple next to the chip, for temperature calibration and accelerated aging;
+- a way to change the chip supply, only if your setup allows it, for supply calibration;
+- a MicroPython script on the RP2040 (raw byte mode, `uio[2]` = 1), to read and average many measurements.
