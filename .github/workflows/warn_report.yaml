@@ -38,7 +38,7 @@ jobs:
           def net_of(pin):
               i, p = pin.replace('\\', '').rsplit('/', 1)
               return inst[i][1].get(p) if i in inst else None
-          for corner in ('max_ss_125C_3v00', 'max_tt_025C_3v30', 'max_ff_n40C_3v60'):
+          for corner in ('max_ss_125C_3v00',):
               for rpt in glob.glob(f'logs/**/*stapostpnr*/{corner}/checks.rpt', recursive=True):
                   t = open(rpt).read()
                   for sec_name in ('max slew', 'max fanout', 'max capacitance'):
@@ -55,7 +55,7 @@ jobs:
                           n = net_of(pin) if '/' in pin else pin
                           byn[n].append((pin, tok[-4], tok[-3]))
                       print(f'== {corner} {sec_name}: {sum(len(v) for v in byn.values())} pins on {len(byn)} nets')
-                      for n, v in sorted(byn.items(), key=lambda kv: -len(kv[1]))[:25]:
+                      for n, v in sorted(byn.items(), key=lambda kv: -len(kv[1])):
                           d = drv.get(n, ('PORT' if n in ports else '?', '', ''))
                           dcell = d[1]; din = ''
                           if d[0] in inst:
