@@ -160,7 +160,44 @@ After reset the oscillator is stopped and its code is 0. To change the code, sto
 | ss, 25 C, 3.3 V | | | 22 to 25 | 24: 46.5 |
 | ss, 125 C, 3.0 V (slowest) | 13.1 | 60.7 | 27 to 29 | 28: 45.5 |
 
-Code 0 peaks at 43.5 MHz in the fastest corner (fs and sf at -40 C, 3.6 V give 31.4 and 33.9 MHz; ff at 125 C gives 30.0 MHz). The frequency rises monotonically with the code in every simulated corner. Inside the band one code step changes the frequency by 2.4 to 3.2 % in the fastest corner, 4 to 5 % at typical and 9 to 10 % in the slowest corner. Typical-corner table, MHz per code: 0: 25.6, 4: 28.5, 8: 32.2, 12: 36.8, 14: 39.6, 15: 41.1, 16: 43.2, 17: 45.1, 18: 47.0, 19: 49.2, 20: 52.1, 21: 54.8, 24: 65.9, 28: 89.0, 31: 119. The first rising edge of the output comes about one ring period after the start command (3 to 40 ns, depending on code and corner). These values are from the final layout, with the gated N and R; the previous layout gave 2 to 3 % lower frequencies.
+Code 0 peaks at 43.5 MHz in the fastest corner (fs and sf at -40 C, 3.6 V give 31.4 and 33.9 MHz; ff at 125 C gives 30.0 MHz). The frequency rises monotonically with the code in every simulated corner. Inside the band one code step changes the frequency by 2.4 to 3.2 % in the fastest corner, 4 to 5 % at typical and 9 to 10 % in the slowest corner. The first rising edge of the output comes about one ring period after the start command (3 to 40 ns, depending on code and corner). These values are from the final layout, with the gated N and R; the previous layout gave 2 to 3 % lower frequencies.
+
+**All codes.** Output frequency on `uio[6]` in MHz, same simulation (min RC with ff, max RC with ss); codes that fall in 40 to 50 MHz are in bold. The ratios between corners hardly change with the code: the fastest corner runs at about 1.70 times the typical frequency and the slowest at about 0.51 times.
+
+| Code | ff, -40 C, 3.6 V (fastest) | typical, 25 C, 3.3 V | ss, 125 C, 3.0 V (slowest) |
+|---|---|---|---|
+| 0 | **43.5** | 25.6 | 13.1 |
+| 1 | **44.6** | 26.2 | 13.4 |
+| 2 | **45.7** | 26.9 | 13.8 |
+| 3 | **46.9** | 27.6 | 14.1 |
+| 4 | **48.4** | 28.5 | 14.6 |
+| 5 | **49.8** | 29.3 | 15.0 |
+| 6 | 51.2 | 30.1 | 15.4 |
+| 7 | 52.6 | 31.0 | 15.8 |
+| 8 | 54.7 | 32.2 | 16.4 |
+| 9 | 56.4 | 33.2 | 17.0 |
+| 10 | 58.2 | 34.2 | 17.5 |
+| 11 | 60.1 | 35.4 | 18.1 |
+| 12 | 62.6 | 36.8 | 18.8 |
+| 13 | 64.8 | 38.2 | 19.5 |
+| 14 | 67.2 | 39.6 | 20.2 |
+| 15 | 69.8 | **41.1** | 21.0 |
+| 16 | 73.5 | **43.2** | 22.1 |
+| 17 | 76.6 | **45.1** | 23.0 |
+| 18 | 80.0 | **47.0** | 24.0 |
+| 19 | 83.7 | **49.2** | 25.2 |
+| 20 | 88.6 | 52.1 | 26.7 |
+| 21 | 93.2 | 54.8 | 28.0 |
+| 22 | 98.2 | 57.8 | 29.5 |
+| 23 | 103.8 | 61.1 | 31.2 |
+| 24 | 112.0 | 65.9 | 33.6 |
+| 25 | 119.4 | 70.2 | 35.9 |
+| 26 | 127.8 | 75.1 | 38.4 |
+| 27 | 137.4 | 80.8 | **41.3** |
+| 28 | 151.3 | 89.0 | **45.5** |
+| 29 | 165.0 | 97.1 | **49.7** |
+| 30 | 181.6 | 106.8 | 54.6 |
+| 31 | 201.7 | 118.7 | 60.7 |
 
 **Calibration.** Do it once per chip, at the temperature and supply where the external project will run:
 
